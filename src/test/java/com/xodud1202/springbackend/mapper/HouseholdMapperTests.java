@@ -42,6 +42,10 @@ class HouseholdMapperTests {
             assertEquals(2, methods.size());
             assertNull(methods.get(1).paymentDay());
             assertEquals("카드", methods.getFirst().name());
+            assertEquals(0, methods.getFirst().displayOrder());
+            var reordered = new com.xodud1202.springbackend.domain.work.household.HouseholdMethodRequest("카드", "CREDIT", 16, 2, 0, 10);
+            assertEquals(1, mapper.updateMethod(7L, 1, reordered));
+            assertEquals(java.util.List.of(1, 10), mapper.selectMethods(7L).stream().map(row -> row.displayOrder()).toList());
             var start = LocalDate.of(2026, 12, 1);
             var dec = mapper.selectEntries(7L, "202612", start, start.plusMonths(1));
             assertEquals(java.util.List.of(2L, 3L, 1L), dec.stream().map(HouseholdEntry::id).toList());

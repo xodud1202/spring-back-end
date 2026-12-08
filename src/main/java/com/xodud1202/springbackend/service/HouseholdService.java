@@ -44,6 +44,7 @@ public class HouseholdService {
                 || input.type() == null || !METHODS.contains(input.type())) {
             throw new IllegalArgumentException("결제수단 이름과 종류를 확인해 주세요.");
         }
+        if (input.displayOrder() != null && input.displayOrder() < 0) { throw new IllegalArgumentException("표시 순서는 0 이상이어야 합니다."); }
         boolean billed = input.paymentDay() != null || input.cutoffDay() != null || input.monthsBefore() != null;
         if (billed && (!validDay(input.paymentDay()) || !validDay(input.cutoffDay())
                 || input.monthsBefore() == null || input.monthsBefore() < 0 || input.monthsBefore() > 1)) {
@@ -55,7 +56,7 @@ public class HouseholdService {
         if (billed && (input.type().equals("TRANSFER") || input.type().equals("CASH"))) {
             throw new IllegalArgumentException("현금과 계좌이체에는 청구 설정을 넣지 않습니다.");
         }
-        var method = new HouseholdMethodRequest(input.name().strip(), input.type(), input.paymentDay(), input.cutoffDay(), input.monthsBefore());
+        var method = new HouseholdMethodRequest(input.name().strip(), input.type(), input.paymentDay(), input.cutoffDay(), input.monthsBefore(), input.displayOrder());
         try {
             if (id == null) mapper.insertMethod(owner, method);
             else {

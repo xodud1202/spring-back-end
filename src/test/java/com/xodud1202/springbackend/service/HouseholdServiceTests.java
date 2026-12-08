@@ -25,7 +25,7 @@ class HouseholdServiceTests {
         var service = new HouseholdService(mapper, mock(CommonMapper.class));
         var date = LocalDate.of(2024, 12, 3);
         var entry = new HouseholdEntryRequest(9L, "EXPENSE", date, "테스트", 25000L, "202412", null, true, "메모");
-        when(mapper.selectMethod(7L, 9L)).thenReturn(new HouseholdMethod(9L, "카드", "CREDIT", 16, 2, 0, "Y"));
+        when(mapper.selectMethod(7L, 9L)).thenReturn(new HouseholdMethod(9L, "카드", "CREDIT", 16, 2, 0, "Y", 10));
         when(mapper.insertEntry(eq(7L), any(), eq("202501"))).thenReturn(1);
         service.saveEntry(7, entry);
         verify(mapper).insertEntry(eq(7L), argThat(r -> r.billMonth() == null && r.business()), eq("202501"));
@@ -41,11 +41,11 @@ class HouseholdServiceTests {
     void acceptsImmediatePaymentMethodAndRejectsPartialBillingRule() {
         var mapper = mock(HouseholdMapper.class);
         var service = new HouseholdService(mapper, mock(CommonMapper.class));
-        var debit = new HouseholdMethodRequest("체크카드", "CHECK", null, null, null);
+        var debit = new HouseholdMethodRequest("체크카드", "CHECK", null, null, null, 2);
         service.saveMethod(7, null, debit);
         verify(mapper).insertMethod(7, debit);
         assertThrows(IllegalArgumentException.class, () -> service.saveMethod(7, null,
-            new HouseholdMethodRequest("카드", "CREDIT", 16, null, 0)));
+            new HouseholdMethodRequest("카드", "CREDIT", 16, null, 0, 1)));
         assertThrows(IllegalArgumentException.class, () -> service.saveMethod(8, 9L, debit));
     }
 }

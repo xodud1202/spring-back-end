@@ -3,13 +3,13 @@
 <mapper namespace="com.xodud1202.springbackend.mapper.HouseholdMapper">
     <sql id="methodColumns">
         M.PAYMENT_METHOD_ID AS id, M.METHOD_NAME AS name, M.METHOD_TYPE AS type, M.PAYMENT_DAY AS paymentDay,
-        M.BILL_CUTOFF_DAY AS cutoffDay, M.CUTOFF_MONTHS_BEFORE AS monthsBefore, M.ACTIVE_YN AS activeYn
+        M.BILL_CUTOFF_DAY AS cutoffDay, M.CUTOFF_MONTHS_BEFORE AS monthsBefore, M.ACTIVE_YN AS activeYn, M.DISP_ORD AS displayOrder
     </sql>
     <select id="selectMethods" resultType="com.xodud1202.springbackend.domain.work.household.HouseholdMethod">
         SELECT <include refid="methodColumns"/>
         FROM HOUSEHOLD_PAYMENT_METHOD M
         WHERE M.USER_ID = #{owner}
-        ORDER BY M.DISP_ORD, M.PAYMENT_METHOD_ID
+        ORDER BY M.DISP_ORD ASC, M.PAYMENT_METHOD_ID ASC
     </select>
     <select id="selectEntries" resultType="com.xodud1202.springbackend.domain.work.household.HouseholdEntry">
         SELECT T.TXN_ID AS id, T.PAYMENT_METHOD_ID AS methodId, T.TXN_TYPE AS type, T.TXN_DATE AS date,
@@ -36,14 +36,15 @@
     </select>
     <insert id="insertMethod">
         INSERT INTO HOUSEHOLD_PAYMENT_METHOD
-            (USER_ID, METHOD_NAME, METHOD_TYPE, PAYMENT_DAY, BILL_CUTOFF_DAY, CUTOFF_MONTHS_BEFORE)
+            (USER_ID, METHOD_NAME, METHOD_TYPE, PAYMENT_DAY, BILL_CUTOFF_DAY, CUTOFF_MONTHS_BEFORE, DISP_ORD)
         VALUES (#{owner}, #{method.name}, #{method.type}, #{method.paymentDay,jdbcType=TINYINT},
-                #{method.cutoffDay,jdbcType=TINYINT}, #{method.monthsBefore,jdbcType=TINYINT})
+                #{method.cutoffDay,jdbcType=TINYINT}, #{method.monthsBefore,jdbcType=TINYINT}, COALESCE(#{method.displayOrder,jdbcType=INTEGER}, 0))
     </insert>
     <update id="updateMethod">
         UPDATE HOUSEHOLD_PAYMENT_METHOD
         SET METHOD_NAME = #{method.name}, METHOD_TYPE = #{method.type}, PAYMENT_DAY = #{method.paymentDay,jdbcType=TINYINT},
-            BILL_CUTOFF_DAY = #{method.cutoffDay,jdbcType=TINYINT}, CUTOFF_MONTHS_BEFORE = #{method.monthsBefore,jdbcType=TINYINT}
+            BILL_CUTOFF_DAY = #{method.cutoffDay,jdbcType=TINYINT}, CUTOFF_MONTHS_BEFORE = #{method.monthsBefore,jdbcType=TINYINT},
+            DISP_ORD = COALESCE(#{method.displayOrder,jdbcType=INTEGER}, DISP_ORD)
         WHERE USER_ID = #{owner} AND PAYMENT_METHOD_ID = #{id}
     </update>
     <insert id="insertEntry">
