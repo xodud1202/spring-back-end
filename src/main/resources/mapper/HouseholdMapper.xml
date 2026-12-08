@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.xodud1202.springbackend.mapper.HouseholdMapper">
+    <select id="selectMethods" resultType="com.xodud1202.springbackend.domain.work.household.HouseholdMethod">
+        SELECT M.PAYMENT_METHOD_ID AS id, M.METHOD_NAME AS name, M.METHOD_TYPE AS type, M.PAYMENT_DAY AS paymentDay
+        FROM HOUSEHOLD_PAYMENT_METHOD M
+        WHERE M.USER_ID = #{owner}
+        ORDER BY M.DISP_ORD, M.PAYMENT_METHOD_ID
+    </select>
+    <select id="selectEntries" resultType="com.xodud1202.springbackend.domain.work.household.HouseholdEntry">
+        SELECT T.TXN_ID AS id, T.PAYMENT_METHOD_ID AS methodId, T.TXN_TYPE AS type, T.TXN_DATE AS date,
+               T.DESCRIPTION AS description, T.AMOUNT AS amount, T.BILL_MONTH AS billMonth,
+               T.CATEGORY_CD AS categoryCode, T.BUSINESS_YN AS businessYn
+        FROM HOUSEHOLD_PAYMENT_METHOD M
+        JOIN HOUSEHOLD_TXN T ON T.PAYMENT_METHOD_ID = M.PAYMENT_METHOD_ID
+        WHERE M.USER_ID = #{owner}
+          AND (
+              (T.TXN_DATE &gt;= #{start} AND T.TXN_DATE &lt; #{end})
+              OR T.BILL_MONTH = #{month}
+              OR (T.BILL_MONTH IS NOT NULL AND T.TXN_TYPE IN ('EXPENSE', 'REFUND') AND EXISTS (
+                  SELECT 1 FROM HOUSEHOLD_TXN P
+                  WHERE P.PAYMENT_METHOD_ID = T.PAYMENT_METHOD_ID AND P.BILL_MONTH = T.BILL_MONTH
+                    AND P.TXN_TYPE = 'CARD_PAYMENT' AND P.TXN_DATE &gt;= #{start} AND P.TXN_DATE &lt; #{end}
+              ))
+          )
+        ORDER BY T.TXN_DATE DESC, T.TXN_ID DESC
+    </select>
+</mapper>

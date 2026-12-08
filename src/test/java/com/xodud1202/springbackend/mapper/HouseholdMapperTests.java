@@ -1,0 +1,55 @@
+package com.xodud1202.springbackend.mapper;
+
+import com.xodud1202.springbackend.domain.work.household.HouseholdEntry;
+import org.apache.ibatis.builder.xml.XMLMapperBuilder;
+import org.apache.ibatis.mapping.Environment;
+import org.apache.ibatis.session.Configuration;
+import org.apache.ibatis.session.SqlSessionFactoryBuilder;
+import org.apache.ibatis.transaction.jdbc.JdbcTransactionFactory;
+import org.h2.jdbcx.JdbcDataSource;
+import org.junit.jupiter.api.Test;
+
+import java.time.LocalDate;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class HouseholdMapperTests {
+    @Test
+    void separatesOwnersAndFetchesBillingAndUsageAcrossMonthBoundaries() throws Exception {
+        var source = new JdbcDataSource();
+        source.setURL("jdbc:h2:mem:household;MODE=MySQL;DB_CLOSE_DELAY=-1");
+        try (var connection = source.getConnection(); var sql = connection.createStatement()) {
+            sql.execute("CREATE TABLE HOUSEHOLD_PAYMENT_METHOD (PAYMENT_METHOD_ID BIGINT, USER_ID BIGINT, METHOD_NAME VARCHAR(100), METHOD_TYPE VARCHAR(16), PAYMENT_DAY INT, DISP_ORD INT)");
+            sql.execute("CREATE TABLE HOUSEHOLD_TXN (TXN_ID BIGINT, PAYMENT_METHOD_ID BIGINT, TXN_TYPE VARCHAR(16), TXN_DATE DATE, DESCRIPTION VARCHAR(200), AMOUNT DECIMAL(15,0), BILL_MONTH CHAR(6), CATEGORY_CD VARCHAR(30), BUSINESS_YN CHAR(1))");
+            sql.execute("INSERT INTO HOUSEHOLD_PAYMENT_METHOD VALUES (1, 7, '카드', 'CREDIT', 16, 0), (2, 7, '현금', 'CASH', NULL, 1), (3, 8, '다른 카드', 'CREDIT', 16, 0)");
+            sql.execute("""
+                INSERT INTO HOUSEHOLD_TXN VALUES
+                (1, 1, 'EXPENSE', '2026-11-19', '구매', 30000, '202612', NULL, 'N'),
+                (2, 1, 'CARD_PAYMENT', '2027-01-02', '12월 결제', 30000, '202612', NULL, 'N'),
+                (3, 2, 'EXPENSE', '2026-12-01', '현금', 2500, NULL, NULL, 'Y'),
+                (4, 3, 'EXPENSE', '2026-12-01', '타인', 4000, '202612', NULL, 'N'),
+                (5, 2, 'EXPENSE', '2027-01-01', '다음 달', 1000, NULL, NULL, 'N')
+                """);
+        }
+        var config = new Configuration(new Environment("test", new JdbcTransactionFactory(), source));
+        String path = "mapper/HouseholdMapper.xml";
+        try (var stream = getClass().getClassLoader().getResourceAsStream(path)) {
+            new XMLMapperBuilder(stream, config, path, config.getSqlFragments()).parse();
+        }
+        try (var session = new SqlSessionFactoryBuilder().build(config).openSession()) {
+            var mapper = session.getMapper(HouseholdMapper.class);
+            var methods = mapper.selectMethods(7L);
+            assertEquals(2, methods.size());
+            assertNull(methods.get(1).paymentDay());
+            assertEquals("카드", methods.getFirst().name());
+            var start = LocalDate.of(2026, 12, 1);
+            var dec = mapper.selectEntries(7L, "202612", start, start.plusMonths(1));
+            assertEquals(java.util.List.of(2L, 3L, 1L), dec.stream().map(HouseholdEntry::id).toList());
+            assertEquals(30000, dec.getLast().amount());
+            assertEquals(LocalDate.of(2026, 11, 19), dec.getLast().date());
+            assertEquals(1, mapper.selectEntries(8L, "202612", start, start.plusMonths(1)).size());
+            var jan = mapper.selectEntries(7L, "202701", start.plusMonths(1), start.plusMonths(2));
+            assertEquals(java.util.List.of(2L, 5L, 1L), jan.stream().map(HouseholdEntry::id).toList());
+        }
+    }
+}
