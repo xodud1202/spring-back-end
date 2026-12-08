@@ -74,14 +74,27 @@
 		   AND WORK_COMPANY_PROJECT_SEQ = #{workCompanyProjectSeq}
 	</select>
 
-	<select id="countAdminCompanyWorkDuplicateKey" resultType="int">
-		/* CompanyWorkMapper.countAdminCompanyWorkDuplicateKey: 관리자 회사 업무키 중복 건수 조회 */
-		SELECT COUNT(1)
+	<select id="findCompanyWorkSeqsByKey" resultType="long">
+		/* 회사와 프로젝트에 속한 업무 키로 갱신 대상 또는 중복 여부 확인 */
+		SELECT WORK_SEQ
 		  FROM WORK_COMPANY_PROJECT_JOB
 		 WHERE WORK_COMPANY_SEQ = #{workCompanySeq}
 		   AND WORK_COMPANY_PROJECT_SEQ = #{workCompanyProjectSeq}
 		   AND WORK_KEY = #{workKey}
+		 LIMIT 2
 	</select>
+
+	<update id="refreshCompanyWorkImportContent">
+		/* 기존 업무의 상태, 일정, 첨부, 댓글은 유지하고 Jira 본문만 교체 */
+		UPDATE WORK_COMPANY_PROJECT_JOB
+		   SET CONTENT = #{content}
+		     , UDT_NO = #{request.udtNo}
+		     , UDT_DT = NOW()
+		 WHERE WORK_SEQ = #{workSeq}
+		   AND WORK_COMPANY_SEQ = #{request.workCompanySeq}
+		   AND WORK_COMPANY_PROJECT_SEQ = #{request.workCompanyProjectSeq}
+		   AND WORK_KEY = #{request.workKey}
+	</update>
 
 	<select id="getAdminCompanyWorkRow" resultType="com.xodud1202.springbackend.domain.admin.companywork.AdminCompanyWorkListRowVO">
 		/* CompanyWorkMapper.getAdminCompanyWorkRow: 관리자 회사 업무 단건 행 정보 조회 */

@@ -3,6 +3,7 @@ package com.xodud1202.springbackend.mapper;
 import com.xodud1202.springbackend.domain.admin.companywork.AdminCompanyWorkImportCompanyInfoVO;
 import com.xodud1202.springbackend.domain.admin.companywork.AdminCompanyWorkImportFileSavePO;
 import com.xodud1202.springbackend.domain.admin.companywork.AdminCompanyWorkImportJobSavePO;
+import com.xodud1202.springbackend.domain.admin.companywork.AdminCompanyWorkImportPO;
 import com.xodud1202.springbackend.domain.admin.companywork.AdminCompanyWorkManualSavePO;
 import com.xodud1202.springbackend.domain.admin.companywork.AdminCompanyWorkDetailUpdatePO;
 import com.xodud1202.springbackend.domain.admin.companywork.AdminCompanyWorkDetailVO;
@@ -86,12 +87,16 @@ public interface CompanyWorkMapper {
 		@Param("workCompanyProjectSeq") Integer workCompanyProjectSeq
 	);
 
-	// 관리자 회사 업무키 중복 건수를 조회합니다.
-	int countAdminCompanyWorkDuplicateKey(
+	// 회사와 프로젝트에서 업무 키가 일치하는 번호를 최대 두 건 반환해 신규, 단건, 중복을 구분합니다.
+	List<Long> findCompanyWorkSeqsByKey(
 		@Param("workCompanySeq") Integer workCompanySeq,
 		@Param("workCompanyProjectSeq") Integer workCompanyProjectSeq,
 		@Param("workKey") String workKey
 	);
+
+	// 선택한 기존 업무의 Jira 본문과 수정 이력만 갱신하고 반영 건수를 반환합니다.
+	int refreshCompanyWorkImportContent(@Param("workSeq") Long workSeq, @Param("request") AdminCompanyWorkImportPO request,
+		@Param("content") String content);
 
 	// 관리자 회사 업무 기본정보를 저장합니다.
 	int insertAdminCompanyWorkImportJob(AdminCompanyWorkImportJobSavePO param);

@@ -11,6 +11,8 @@ public class AdminCompanyWorkImportPO {
 	private Integer workCompanyProjectSeq;
 	// 업무 키입니다.
 	private String workKey;
+	// 기존 업무의 본문만 원본으로 교체할지 지정하며 기본값은 신규 가져오기입니다.
+	private boolean refreshContentOnly;
 	// 등록자 번호입니다.
 	private Long regNo;
 	// 수정자 번호입니다.

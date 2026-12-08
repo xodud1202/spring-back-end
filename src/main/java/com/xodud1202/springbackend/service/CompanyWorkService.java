@@ -483,7 +483,7 @@ public class CompanyWorkService {
 	}
 
 	@Transactional
-	// 관리자 회사 업무 Jira 이슈를 가져와 업무와 첨부파일을 저장합니다.
+	// 회사·프로젝트와 업무 키를 검증해 Jira 업무와 첨부를 등록하거나, 요청 시 기존 업무 한 건의 본문만 교체합니다.
 	public AdminCompanyWorkImportResponseVO importAdminCompanyWork(AdminCompanyWorkImportPO param) {
 		// 요청값을 정규화하고 필수값을 검증합니다.
 		AdminCompanyWorkImportPO normalizedParam = normalizeImportParam(param);
@@ -495,27 +495,42 @@ public class CompanyWorkService {
 		);
 		validateSupportedCompanyPlatform(companyInfo);
 
-		// 중복 업무키 여부를 먼저 확인합니다.
-		int duplicateCount = companyWorkMapper.countAdminCompanyWorkDuplicateKey(
-			normalizedParam.getWorkCompanySeq(),
-			normalizedParam.getWorkCompanyProjectSeq(),
-			normalizedParam.getWorkKey()
+		// 일반 가져오기는 중복을 차단하고, 본문 갱신은 같은 회사·프로젝트에 정확히 한 건이 있을 때만 진행합니다.
+		List<Long> existing = companyWorkMapper.findCompanyWorkSeqsByKey(
+			normalizedParam.getWorkCompanySeq(), normalizedParam.getWorkCompanyProjectSeq(), normalizedParam.getWorkKey()
 		);
-		if (duplicateCount > 0) {
+		boolean refresh = normalizedParam.isRefreshContentOnly();
+		if (refresh && existing.size() != 1) {
+			throw new IllegalArgumentException("같은 회사와 프로젝트에 기존 업무가 한 건 있을 때만 본문을 갱신할 수 있습니다.");
+		}
+		if (!refresh && !existing.isEmpty()) {
 			throw new IllegalArgumentException("이미 등록된 업무입니다.");
 		}
 
-		// Jira API에서 이슈 상세를 조회한 뒤 저장 파라미터를 구성합니다.
-		JsonNode jiraIssueNode = diningBrandsGroupJiraApiClient.getIssue(companyInfo.getApiUrl(), normalizedParam.getWorkKey());
-		AdminCompanyWorkImportJobSavePO jobSaveParam = buildImportJobSaveParam(normalizedParam, jiraIssueNode);
-		companyWorkMapper.insertAdminCompanyWorkImportJob(jobSaveParam);
-		List<String> fallbackFileNameList = saveImportFileList(jobSaveParam, jiraIssueNode);
-
-		// 저장 완료 응답을 구성해 반환합니다.
+		// 같은 이슈 응답에서 본문 HTML을 구성하고 선택한 저장 경로에서만 첨부파일을 처리합니다.
+		JsonNode issue = diningBrandsGroupJiraApiClient.getIssue(companyInfo.getApiUrl(), normalizedParam.getWorkKey());
+		String content = JiraDescriptionHtml.fromIssue(issue, companyInfo.getApiUrl());
 		AdminCompanyWorkImportResponseVO response = new AdminCompanyWorkImportResponseVO();
-		response.setMessage(buildImportResponseMessage(fallbackFileNameList));
-		response.setWorkSeq(jobSaveParam.getWorkSeq());
-		response.setWorkKey(jobSaveParam.getWorkKey());
+		if (refresh) {
+			// 원본 본문이 없거나 대상 업무가 바뀐 경우 기존 내용을 덮어쓰지 않습니다.
+			if (content.isBlank()) {
+				throw new IllegalArgumentException("Jira에 가져올 본문이 없어 기존 본문을 유지했습니다.");
+			}
+			Long workSeq = existing.getFirst();
+			if (companyWorkMapper.refreshCompanyWorkImportContent(workSeq, normalizedParam, content) != 1) {
+				throw new IllegalArgumentException("본문을 갱신할 업무를 다시 확인해주세요.");
+			}
+			response.setWorkSeq(workSeq);
+			response.setWorkKey(normalizedParam.getWorkKey());
+			response.setMessage("기존 업무의 본문을 Jira 원본으로 갱신했습니다.");
+		} else {
+			// 신규 업무에는 기본정보와 첨부파일을 함께 저장하고 실제로 생성한 번호를 반환합니다.
+			AdminCompanyWorkImportJobSavePO job = buildImportJobSaveParam(normalizedParam, issue, content);
+			companyWorkMapper.insertAdminCompanyWorkImportJob(job);
+			response.setMessage(buildImportResponseMessage(saveImportFileList(job, issue)));
+			response.setWorkSeq(job.getWorkSeq());
+			response.setWorkKey(job.getWorkKey());
+		}
 		return response;
 	}
 
@@ -1301,7 +1316,7 @@ public class CompanyWorkService {
 		return saveParam;
 	}
 
-	// 수기 등록 업무키를 자동 생성합니다.
+	// 회사·프로젝트와 등록자 번호를 기준으로 사용 중인 키를 피하여 수기 업무 키를 생성합니다.
 	private String generateManualWorkKey(Integer workCompanySeq, Integer workCompanyProjectSeq, Long regNo) {
 		// 같은 밀리초 충돌을 피하기 위해 짧은 재시도 범위 안에서 고유 키를 생성합니다.
 		for (int attempt = 0; attempt < 100; attempt += 1) {
@@ -1311,19 +1326,19 @@ public class CompanyWorkService {
 				throw new IllegalStateException("수기 업무키를 생성할 수 없습니다.");
 			}
 
-			int duplicateCount = companyWorkMapper.countAdminCompanyWorkDuplicateKey(
+			List<Long> existing = companyWorkMapper.findCompanyWorkSeqsByKey(
 				workCompanySeq,
 				workCompanyProjectSeq,
 				generatedWorkKey
 			);
-			if (duplicateCount < 1) {
+			if (existing.isEmpty()) {
 				return generatedWorkKey;
 			}
 		}
 		throw new IllegalStateException("수기 업무키를 생성할 수 없습니다.");
 	}
 
-	// 관리자 회사 업무 가져오기 요청값을 정규화합니다.
+	// 회사·프로젝트, 업무 키, 사용자 번호를 검증하고 요청한 가져오기 방식을 보존한 저장 명령을 만듭니다.
 	private AdminCompanyWorkImportPO normalizeImportParam(AdminCompanyWorkImportPO param) {
 		// 요청 객체와 필수값을 먼저 검증합니다.
 		if (param == null) {
@@ -1347,6 +1362,7 @@ public class CompanyWorkService {
 		normalizedParam.setWorkCompanySeq(resolvedWorkCompanySeq);
 		normalizedParam.setWorkCompanyProjectSeq(resolvedWorkCompanyProjectSeq);
 		normalizedParam.setWorkKey(normalizedWorkKey);
+		normalizedParam.setRefreshContentOnly(param.isRefreshContentOnly());
 		normalizedParam.setRegNo(resolvedRegNo);
 		normalizedParam.setUdtNo(resolvedUdtNo);
 		return normalizedParam;
@@ -1470,14 +1486,13 @@ public class CompanyWorkService {
 		throw new IllegalArgumentException("업무 상태를 확인해주세요.");
 	}
 
-	// Jira 이슈 응답을 회사 업무 저장 파라미터로 변환합니다.
-	private AdminCompanyWorkImportJobSavePO buildImportJobSaveParam(AdminCompanyWorkImportPO param, JsonNode jiraIssueNode) {
+	// Jira의 식별자, 담당자, 일정과 표시용 본문을 내부 코드 및 길이 기준에 맞춰 신규 업무 저장값으로 변환합니다.
+	private AdminCompanyWorkImportJobSavePO buildImportJobSaveParam(AdminCompanyWorkImportPO param, JsonNode jiraIssueNode, String content) {
 		// Jira 기본 필드 노드를 추출합니다.
 		String resolvedWorkKey = resolveJiraIssueKey(jiraIssueNode, param.getWorkKey());
 		JsonNode fieldsNode = jiraIssueNode == null ? null : jiraIssueNode.path("fields");
 		String summary = trimToNull(fieldsNode == null ? null : fieldsNode.path("summary").asText(null));
 		String title = "[" + resolvedWorkKey + "] " + safeValue(summary);
-		String content = extractJiraDescriptionText(fieldsNode == null ? null : fieldsNode.path("description"));
 		String workCreateDt = resolveJiraCreatedDateTime(fieldsNode == null ? null : fieldsNode.path("created").asText(null));
 		String coManager = trimToNull(fieldsNode == null ? null : fieldsNode.path("reporter").path("displayName").asText(null));
 		String workPriorCd = resolveJiraWorkPriorCd(fieldsNode == null ? null : fieldsNode.path("priority").path("name").asText(null));
@@ -1957,108 +1972,6 @@ public class CompanyWorkService {
 			? normalizedViewBase.substring(0, normalizedViewBase.length() - 1)
 			: normalizedViewBase;
 		return normalizedFileUrl.startsWith(resolvedViewBase + "/");
-	}
-
-	// Jira ADF 본문을 여러 줄 plain text로 변환합니다.
-	private String extractJiraDescriptionText(JsonNode descriptionNode) {
-		// 본문이 없으면 빈 문자열을 반환합니다.
-		if (descriptionNode == null || descriptionNode.isMissingNode() || descriptionNode.isNull()) {
-			return "";
-		}
-
-		StringBuilder contentBuilder = new StringBuilder();
-		appendJiraDescriptionNode(descriptionNode, contentBuilder);
-		return normalizeJiraDescriptionText(contentBuilder.toString());
-	}
-
-	// Jira ADF 노드를 순회하며 plain text를 수집합니다.
-	private void appendJiraDescriptionNode(JsonNode node, StringBuilder collector) {
-		// null 노드는 무시합니다.
-		if (node == null || node.isNull() || node.isMissingNode()) {
-			return;
-		}
-
-		if (node.isArray()) {
-			// 배열 노드는 순서대로 재귀 순회합니다.
-			for (JsonNode childNode : node) {
-				appendJiraDescriptionNode(childNode, collector);
-			}
-			return;
-		}
-		if (!node.isObject()) {
-			return;
-		}
-
-		// Jira 노드 타입별로 텍스트/줄바꿈 처리 규칙을 적용합니다.
-		String nodeType = trimToNull(node.path("type").asText(null));
-		if ("text".equals(nodeType)) {
-			collector.append(node.path("text").asText(""));
-			return;
-		}
-		if ("hardBreak".equals(nodeType)) {
-			appendLineBreakIfNeeded(collector);
-			return;
-		}
-		if ("mention".equals(nodeType)) {
-			String mentionText = firstNonBlank(
-				trimToNull(node.path("attrs").path("text").asText(null)),
-				trimToNull(node.path("attrs").path("id").asText(null))
-			);
-			collector.append(safeValue(mentionText));
-			return;
-		}
-		if ("emoji".equals(nodeType)) {
-			String emojiText = firstNonBlank(
-				trimToNull(node.path("attrs").path("text").asText(null)),
-				trimToNull(node.path("attrs").path("shortName").asText(null))
-			);
-			collector.append(safeValue(emojiText));
-			return;
-		}
-		if ("inlineCard".equals(nodeType)) {
-			String cardUrl = trimToNull(node.path("attrs").path("url").asText(null));
-			collector.append(safeValue(cardUrl));
-			return;
-		}
-
-		// 자식 content를 먼저 순회한 뒤 블록 노드라면 줄바꿈을 보강합니다.
-		appendJiraDescriptionNode(node.path("content"), collector);
-		if (isJiraBlockNode(nodeType)) {
-			appendLineBreakIfNeeded(collector);
-		}
-	}
-
-	// Jira 블록 노드 여부를 반환합니다.
-	private boolean isJiraBlockNode(String nodeType) {
-		// 문단성 블록은 줄 단위 구분을 유지합니다.
-		return "paragraph".equals(nodeType)
-			|| "heading".equals(nodeType)
-			|| "heading_1".equals(nodeType)
-			|| "heading_2".equals(nodeType)
-			|| "heading_3".equals(nodeType)
-			|| "blockquote".equals(nodeType)
-			|| "codeBlock".equals(nodeType)
-			|| "panel".equals(nodeType)
-			|| "listItem".equals(nodeType)
-			|| "tableRow".equals(nodeType)
-			|| "rule".equals(nodeType);
-	}
-
-	// 텍스트 끝에 줄바꿈이 없으면 한 줄을 추가합니다.
-	private void appendLineBreakIfNeeded(StringBuilder collector) {
-		// 직전 문자가 줄바꿈이 아니면 줄바꿈을 추가합니다.
-		if (collector.isEmpty()) {
-			return;
-		}
-		if (collector.charAt(collector.length() - 1) != '\n') {
-			collector.append('\n');
-		}
-	}
-
-	// Jira 본문 텍스트의 공백과 줄바꿈을 정리합니다.
-	private String normalizeJiraDescriptionText(String value) {
-		// CRLF를 LF로 통일하고 양끝 공백을 제거합니다.
-		return safeValue(value).replace("\r\n", "\n").replace('\r', '\n').trim();
 	}
 
 	// 필수 시퀀스 값을 1 이상 정수로 검증합니다.

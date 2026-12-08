@@ -118,13 +118,13 @@ public class DiningBrandsGroupJiraApiClient {
 		}
 	}
 
-	// Jira 이슈 상세 조회 URL을 생성합니다.
+	// 업무 키와 조회 필드를 인코딩하고 원문과 렌더링된 본문을 함께 요청할 URL을 구성합니다.
 	private String buildIssueRequestUrl(String apiBaseUrl, String workKey) {
-		// API URL 끝 경로 구분자를 보정한 뒤 쿼리를 조합합니다.
+		// 회사별 기본 경로 뒤에 이슈 키를 붙이고 HTML 본문 확장 필드를 지정합니다.
 		String normalizedApiBaseUrl = apiBaseUrl.endsWith("/") ? apiBaseUrl : apiBaseUrl + "/";
 		String encodedWorkKey = URLEncoder.encode(workKey, StandardCharsets.UTF_8);
 		String encodedFields = URLEncoder.encode(JIRA_FIELDS_QUERY, StandardCharsets.UTF_8);
-		return normalizedApiBaseUrl + encodedWorkKey + "?fields=" + encodedFields;
+		return normalizedApiBaseUrl + encodedWorkKey + "?fields=" + encodedFields + "&expand=renderedFields";
 	}
 
 	// Jira API 응답 상태코드를 검증합니다.
