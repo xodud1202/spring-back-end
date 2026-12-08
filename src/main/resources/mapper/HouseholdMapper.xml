@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.xodud1202.springbackend.mapper.HouseholdMapper">
+    <sql id="methodColumns">
+        M.PAYMENT_METHOD_ID AS id, M.METHOD_NAME AS name, M.METHOD_TYPE AS type, M.PAYMENT_DAY AS paymentDay,
+        M.BILL_CUTOFF_DAY AS cutoffDay, M.CUTOFF_MONTHS_BEFORE AS monthsBefore, M.ACTIVE_YN AS activeYn
+    </sql>
     <select id="selectMethods" resultType="com.xodud1202.springbackend.domain.work.household.HouseholdMethod">
-        SELECT M.PAYMENT_METHOD_ID AS id, M.METHOD_NAME AS name, M.METHOD_TYPE AS type, M.PAYMENT_DAY AS paymentDay
+        SELECT <include refid="methodColumns"/>
         FROM HOUSEHOLD_PAYMENT_METHOD M
         WHERE M.USER_ID = #{owner}
         ORDER BY M.DISP_ORD, M.PAYMENT_METHOD_ID
@@ -25,4 +29,30 @@
           )
         ORDER BY T.TXN_DATE DESC, T.TXN_ID DESC
     </select>
+    <select id="selectMethod" resultType="com.xodud1202.springbackend.domain.work.household.HouseholdMethod">
+        SELECT <include refid="methodColumns"/> FROM HOUSEHOLD_PAYMENT_METHOD M
+        WHERE M.USER_ID = #{owner} AND M.PAYMENT_METHOD_ID = #{id}
+        FOR UPDATE
+    </select>
+    <insert id="insertMethod">
+        INSERT INTO HOUSEHOLD_PAYMENT_METHOD
+            (USER_ID, METHOD_NAME, METHOD_TYPE, PAYMENT_DAY, BILL_CUTOFF_DAY, CUTOFF_MONTHS_BEFORE)
+        VALUES (#{owner}, #{method.name}, #{method.type}, #{method.paymentDay,jdbcType=TINYINT},
+                #{method.cutoffDay,jdbcType=TINYINT}, #{method.monthsBefore,jdbcType=TINYINT})
+    </insert>
+    <update id="updateMethod">
+        UPDATE HOUSEHOLD_PAYMENT_METHOD
+        SET METHOD_NAME = #{method.name}, METHOD_TYPE = #{method.type}, PAYMENT_DAY = #{method.paymentDay,jdbcType=TINYINT},
+            BILL_CUTOFF_DAY = #{method.cutoffDay,jdbcType=TINYINT}, CUTOFF_MONTHS_BEFORE = #{method.monthsBefore,jdbcType=TINYINT}
+        WHERE USER_ID = #{owner} AND PAYMENT_METHOD_ID = #{id}
+    </update>
+    <insert id="insertEntry">
+        INSERT INTO HOUSEHOLD_TXN (PAYMENT_METHOD_ID, TXN_TYPE, TXN_DATE, DESCRIPTION, AMOUNT, BILL_MONTH, CATEGORY_CD, BUSINESS_YN, MEMO)
+        SELECT M.PAYMENT_METHOD_ID, #{entry.type}, #{entry.date}, #{entry.description}, #{entry.amount},
+            #{billMonth,jdbcType=CHAR}, #{entry.categoryCode,jdbcType=VARCHAR},
+            <choose><when test="entry.business"> 'Y' </when><otherwise> 'N' </otherwise></choose>,
+            #{entry.memo,jdbcType=VARCHAR}
+        FROM HOUSEHOLD_PAYMENT_METHOD M
+        WHERE M.USER_ID = #{owner} AND M.PAYMENT_METHOD_ID = #{entry.methodId} AND M.ACTIVE_YN = 'Y'
+    </insert>
 </mapper>

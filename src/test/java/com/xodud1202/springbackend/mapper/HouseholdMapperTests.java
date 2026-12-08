@@ -19,11 +19,11 @@ class HouseholdMapperTests {
         var source = new JdbcDataSource();
         source.setURL("jdbc:h2:mem:household;MODE=MySQL;DB_CLOSE_DELAY=-1");
         try (var connection = source.getConnection(); var sql = connection.createStatement()) {
-            sql.execute("CREATE TABLE HOUSEHOLD_PAYMENT_METHOD (PAYMENT_METHOD_ID BIGINT, USER_ID BIGINT, METHOD_NAME VARCHAR(100), METHOD_TYPE VARCHAR(16), PAYMENT_DAY INT, DISP_ORD INT)");
-            sql.execute("CREATE TABLE HOUSEHOLD_TXN (TXN_ID BIGINT, PAYMENT_METHOD_ID BIGINT, TXN_TYPE VARCHAR(16), TXN_DATE DATE, DESCRIPTION VARCHAR(200), AMOUNT DECIMAL(15,0), BILL_MONTH CHAR(6), CATEGORY_CD VARCHAR(30), BUSINESS_YN CHAR(1))");
-            sql.execute("INSERT INTO HOUSEHOLD_PAYMENT_METHOD VALUES (1, 7, '카드', 'CREDIT', 16, 0), (2, 7, '현금', 'CASH', NULL, 1), (3, 8, '다른 카드', 'CREDIT', 16, 0)");
+            sql.execute("CREATE TABLE HOUSEHOLD_PAYMENT_METHOD (PAYMENT_METHOD_ID BIGINT, USER_ID BIGINT, METHOD_NAME VARCHAR(100), METHOD_TYPE VARCHAR(16), PAYMENT_DAY INT, DISP_ORD INT DEFAULT 0, BILL_CUTOFF_DAY INT, CUTOFF_MONTHS_BEFORE INT, ACTIVE_YN CHAR(1) DEFAULT 'Y')");
+            sql.execute("CREATE TABLE HOUSEHOLD_TXN (TXN_ID BIGINT AUTO_INCREMENT, PAYMENT_METHOD_ID BIGINT, TXN_TYPE VARCHAR(16), TXN_DATE DATE, DESCRIPTION VARCHAR(200), AMOUNT DECIMAL(15,0), BILL_MONTH CHAR(6), CATEGORY_CD VARCHAR(30), BUSINESS_YN CHAR(1), MEMO VARCHAR(500), PRIMARY KEY (TXN_ID))");
+            sql.execute("INSERT INTO HOUSEHOLD_PAYMENT_METHOD (PAYMENT_METHOD_ID, USER_ID, METHOD_NAME, METHOD_TYPE, PAYMENT_DAY, DISP_ORD) VALUES (1, 7, '카드', 'CREDIT', 16, 0), (2, 7, '현금', 'CASH', NULL, 1), (3, 8, '다른 카드', 'CREDIT', 16, 0)");
             sql.execute("""
-                INSERT INTO HOUSEHOLD_TXN VALUES
+                INSERT INTO HOUSEHOLD_TXN (TXN_ID, PAYMENT_METHOD_ID, TXN_TYPE, TXN_DATE, DESCRIPTION, AMOUNT, BILL_MONTH, CATEGORY_CD, BUSINESS_YN) VALUES
                 (1, 1, 'EXPENSE', '2026-11-19', '구매', 30000, '202612', NULL, 'N'),
                 (2, 1, 'CARD_PAYMENT', '2027-01-02', '12월 결제', 30000, '202612', NULL, 'N'),
                 (3, 2, 'EXPENSE', '2026-12-01', '현금', 2500, NULL, NULL, 'Y'),
@@ -50,6 +50,12 @@ class HouseholdMapperTests {
             assertEquals(1, mapper.selectEntries(8L, "202612", start, start.plusMonths(1)).size());
             var jan = mapper.selectEntries(7L, "202701", start.plusMonths(1), start.plusMonths(2));
             assertEquals(java.util.List.of(2L, 5L, 1L), jan.stream().map(HouseholdEntry::id).toList());
+            var purchase = new com.xodud1202.springbackend.domain.work.household.HouseholdEntryRequest(2L, "EXPENSE",
+                start.plusDays(6), "등록 검증", 3500L, null, null, true, "메모");
+            assertEquals(0, mapper.insertEntry(8L, purchase, null));
+            assertEquals(1, mapper.insertEntry(7L, purchase, null));
+            assertTrue(mapper.selectEntries(7L, "202612", start, start.plusMonths(1)).stream()
+                .anyMatch(row -> row.description().equals("등록 검증") && row.billMonth() == null && row.businessYn().equals("Y")));
         }
     }
 }

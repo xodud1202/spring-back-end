@@ -5,8 +5,15 @@ import com.xodud1202.springbackend.service.HouseholdService;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestBody;
+import com.xodud1202.springbackend.domain.work.household.HouseholdMethodRequest;
+import com.xodud1202.springbackend.domain.work.household.HouseholdEntryRequest;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -27,5 +34,23 @@ public class WorkHouseholdController extends WorkControllerSupport {
         }
         YearMonth selected = YearMonth.of(Integer.parseInt(month.substring(0, 4)), Integer.parseInt(month.substring(4)));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(householdService.getMonth(owner, selected));
+    }
+    @PostMapping("/methods")
+    public ResponseEntity<Void> createMethod(HttpServletRequest request, @RequestBody HouseholdMethodRequest input) {
+        householdService.saveMethod(resolveRequiredWorkUserNo(request), null, input);
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).build();
+    }
+
+    @PutMapping("/methods/{id}")
+    public ResponseEntity<Void> updateMethod(HttpServletRequest request, @PathVariable("id") long id,
+                                             @RequestBody HouseholdMethodRequest input) {
+        householdService.saveMethod(resolveRequiredWorkUserNo(request), id, input);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
+
+    @PostMapping("/entries")
+    public ResponseEntity<Void> createEntry(HttpServletRequest request, @RequestBody HouseholdEntryRequest input) {
+        householdService.saveEntry(resolveRequiredWorkUserNo(request), input);
+        return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).build();
     }
 }
