@@ -38,6 +38,26 @@ class HouseholdServiceTests {
     }
 
     @Test
+    void editsOwnedEntryAndPreservesPastBillUnlessDateOrMethodChanges() {
+        var mapper = mock(HouseholdMapper.class);
+        var service = new HouseholdService(mapper, mock(CommonMapper.class));
+        var date = LocalDate.of(2024, 12, 3);
+        var previous = new HouseholdEntry(44L, 9L, "EXPENSE", date, "기존", 1000, "202501", null, "N", "메모");
+        when(mapper.selectEntryForUpdate(7L, 44L)).thenReturn(previous);
+        when(mapper.selectMethod(7L, 9L)).thenReturn(new HouseholdMethod(9L, "카드", "CREDIT", 16, 5, 0, "Y", 10));
+        var edited = new HouseholdEntryRequest(9L, "EXPENSE", date, "수정", 22000L, null, null, false, "새 메모");
+        service.updateEntry(7L, 44L, edited);
+        verify(mapper).updateEntry(eq(7L), eq(44L), argThat(e -> "새 메모".equals(e.memo())), eq("202501"));
+        service.updateEntry(7L, 44L, new HouseholdEntryRequest(9L, "EXPENSE", date.plusDays(1),
+            "날짜 수정", 22000L, null, null, false, null));
+        verify(mapper).updateEntry(eq(7L), eq(44L), argThat(e -> e.date().equals(date.plusDays(1))), eq("202412"));
+        assertThrows(IllegalArgumentException.class, () -> service.updateEntry(8L, 44L, edited));
+        assertThrows(IllegalArgumentException.class, () -> service.updateEntry(7L, 44L,
+            new HouseholdEntryRequest(10L, "EXPENSE", date, "다른 수단", 1000L, null, null, false, null)));
+        verify(mapper, never()).insertEntry(anyLong(), any(), any());
+    }
+
+    @Test
     void acceptsImmediatePaymentMethodAndRejectsPartialBillingRule() {
         var mapper = mock(HouseholdMapper.class);
         var service = new HouseholdService(mapper, mock(CommonMapper.class));

@@ -53,4 +53,10 @@ public class WorkHouseholdController extends WorkControllerSupport {
         householdService.saveEntry(resolveRequiredWorkUserNo(request), input);
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).build();
     }
+    @PutMapping("/entries/{id}")
+    public ResponseEntity<Void> updateEntry(HttpServletRequest request, @PathVariable("id") long id,
+                                             @RequestBody HouseholdEntryRequest input) {
+        householdService.updateEntry(resolveRequiredWorkUserNo(request), id, input);
+        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+    }
 }

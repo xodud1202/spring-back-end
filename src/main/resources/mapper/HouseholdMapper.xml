@@ -11,10 +11,13 @@
         WHERE M.USER_ID = #{owner}
         ORDER BY M.DISP_ORD ASC, M.PAYMENT_METHOD_ID ASC
     </select>
-    <select id="selectEntries" resultType="com.xodud1202.springbackend.domain.work.household.HouseholdEntry">
-        SELECT T.TXN_ID AS id, T.PAYMENT_METHOD_ID AS methodId, T.TXN_TYPE AS type, T.TXN_DATE AS date,
+    <sql id="entryColumns">
+        T.TXN_ID AS id, T.PAYMENT_METHOD_ID AS methodId, T.TXN_TYPE AS type, T.TXN_DATE AS date,
                T.DESCRIPTION AS description, T.AMOUNT AS amount, T.BILL_MONTH AS billMonth,
-               T.CATEGORY_CD AS categoryCode, T.BUSINESS_YN AS businessYn
+               T.CATEGORY_CD AS categoryCode, T.BUSINESS_YN AS businessYn, T.MEMO AS memo
+    </sql>
+    <select id="selectEntries" resultType="com.xodud1202.springbackend.domain.work.household.HouseholdEntry">
+        SELECT <include refid="entryColumns"/>
         FROM HOUSEHOLD_PAYMENT_METHOD M
         JOIN HOUSEHOLD_TXN T ON T.PAYMENT_METHOD_ID = M.PAYMENT_METHOD_ID
         WHERE M.USER_ID = #{owner}
@@ -46,6 +49,24 @@
             BILL_CUTOFF_DAY = #{method.cutoffDay,jdbcType=TINYINT}, CUTOFF_MONTHS_BEFORE = #{method.monthsBefore,jdbcType=TINYINT},
             DISP_ORD = COALESCE(#{method.displayOrder,jdbcType=INTEGER}, DISP_ORD)
         WHERE USER_ID = #{owner} AND PAYMENT_METHOD_ID = #{id}
+    </update>
+    <select id="selectEntryForUpdate" resultType="com.xodud1202.springbackend.domain.work.household.HouseholdEntry">
+        SELECT <include refid="entryColumns"/>
+        FROM HOUSEHOLD_TXN T
+        JOIN HOUSEHOLD_PAYMENT_METHOD M ON M.PAYMENT_METHOD_ID = T.PAYMENT_METHOD_ID
+        WHERE T.TXN_ID = #{id} AND M.USER_ID = #{owner}
+        FOR UPDATE
+    </select>
+    <update id="updateEntry">
+        UPDATE HOUSEHOLD_TXN
+        SET PAYMENT_METHOD_ID = #{entry.methodId}, TXN_TYPE = #{entry.type}, TXN_DATE = #{entry.date},
+            DESCRIPTION = #{entry.description}, AMOUNT = #{entry.amount}, BILL_MONTH = #{billMonth,jdbcType=CHAR},
+            CATEGORY_CD = #{entry.categoryCode,jdbcType=VARCHAR},
+            BUSINESS_YN = <choose><when test="entry.business">'Y'</when><otherwise>'N'</otherwise></choose>,
+            MEMO = #{entry.memo,jdbcType=VARCHAR}
+        WHERE TXN_ID = #{id}
+          AND PAYMENT_METHOD_ID IN (SELECT M.PAYMENT_METHOD_ID FROM HOUSEHOLD_PAYMENT_METHOD M WHERE M.USER_ID = #{owner})
+          AND EXISTS (SELECT 1 FROM HOUSEHOLD_PAYMENT_METHOD M WHERE M.PAYMENT_METHOD_ID = #{entry.methodId} AND M.USER_ID = #{owner})
     </update>
     <insert id="insertEntry">
         INSERT INTO HOUSEHOLD_TXN (PAYMENT_METHOD_ID, TXN_TYPE, TXN_DATE, DESCRIPTION, AMOUNT, BILL_MONTH, CATEGORY_CD, BUSINESS_YN, MEMO)

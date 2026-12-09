@@ -1,5 +1,6 @@
 package com.xodud1202.springbackend.service;
 
+import com.xodud1202.springbackend.domain.work.household.HouseholdEntry;
 import com.xodud1202.springbackend.domain.work.household.HouseholdMonth;
 import com.xodud1202.springbackend.domain.work.household.HouseholdMethodRequest;
 import com.xodud1202.springbackend.domain.work.household.HouseholdEntryRequest;
@@ -15,6 +16,7 @@ import java.time.YearMonth;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Set;
+import java.util.Objects;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -72,6 +74,17 @@ public class HouseholdService {
 
     @Transactional
     public void saveEntry(long owner, HouseholdEntryRequest entry) {
+        writeEntry(owner, null, entry);
+    }
+
+    @Transactional
+    public void updateEntry(long owner, long id, HouseholdEntryRequest entry) {
+        var previous = mapper.selectEntryForUpdate(owner, id);
+        if (previous == null) throw new IllegalArgumentException("수정할 내역을 찾을 수 없습니다.");
+        writeEntry(owner, previous, entry);
+    }
+
+    private void writeEntry(long owner, HouseholdEntry previous, HouseholdEntryRequest entry) {
         if (entry == null || entry.methodId() == null || entry.type() == null || !TYPES.contains(entry.type())
                 || entry.date() == null || entry.date().getYear() < 1000 || entry.date().isAfter(LocalDate.now(SEOUL))
                 || entry.amount() == null || entry.amount() <= 0 || entry.amount() > 999999999999999L
@@ -80,25 +93,36 @@ public class HouseholdService {
             throw new IllegalArgumentException("날짜·금액·내역 제목을 확인해 주세요. 미래 날짜는 등록할 수 없습니다.");
         }
         var method = mapper.selectMethod(owner, entry.methodId());
-        if (method == null || !"Y".equals(method.activeYn())) throw new IllegalArgumentException("선택한 결제수단을 사용할 수 없습니다.");
+        boolean sameMethod = previous != null && previous.methodId() == entry.methodId();
+        if (method == null || (!sameMethod && !"Y".equals(method.activeYn()))) {
+            throw new IllegalArgumentException("선택한 결제수단을 사용할 수 없습니다.");
+        }
 
         boolean spend = "EXPENSE".equals(entry.type()) || "REFUND".equals(entry.type());
         String category = spend && entry.categoryCode() != null && !entry.categoryCode().isBlank() ? entry.categoryCode().strip() : null;
-        if (category != null && commonMapper.getCommonCodeList("CARD_EXP_CAT").stream().noneMatch(row -> category.equals(row.getCd()))) {
+        if (category != null && (previous == null || !category.equals(previous.categoryCode())) && commonMapper.getCommonCodeList("CARD_EXP_CAT").stream().noneMatch(row -> category.equals(row.getCd()))) {
             throw new IllegalArgumentException("사용할 수 없는 카테고리입니다.");
         }
         String billMonth = null;
         if ("CARD_PAYMENT".equals(entry.type())) {
-            if (!method.hasBillingCycle() || entry.billMonth() == null || !entry.billMonth().matches("[1-9][0-9]{3}(0[1-9]|1[0-2])")) {
+            boolean existingPayment = sameMethod && "CARD_PAYMENT".equals(previous.type())
+                    && Objects.equals(previous.billMonth(), entry.billMonth());
+            if ((!existingPayment && !method.hasBillingCycle()) || entry.billMonth() == null || !entry.billMonth().matches("[1-9][0-9]{3}(0[1-9]|1[0-2])")) {
                 throw new IllegalArgumentException("납부 대상 카드와 청구월을 확인해 주세요.");
             }
             billMonth = entry.billMonth();
+        } else if (spend && sameMethod && previous.date().equals(entry.date())
+                && ("EXPENSE".equals(previous.type()) || "REFUND".equals(previous.type()))) {
+            // 제목/금액 등만 수정할 때 이후 바뀐 카드 설정으로 과거 청구월을 덮지 않는다.
+            billMonth = previous.billMonth();
         } else if (spend && method.hasBillingCycle()) {
             billMonth = calculateBillMonth(entry.date(), method.cutoffDay(), method.monthsBefore());
         }
         var validated = new HouseholdEntryRequest(entry.methodId(), entry.type(), entry.date(), entry.description().strip(),
                 entry.amount(), null, category, spend && entry.business(), entry.memo());
-        if (mapper.insertEntry(owner, validated, billMonth) != 1) {
+        if (previous != null) {
+            mapper.updateEntry(owner, previous.id(), validated, billMonth);
+        } else if (mapper.insertEntry(owner, validated, billMonth) != 1) {
             throw new IllegalArgumentException("선택한 결제수단으로 저장할 수 없습니다.");
         }
     }

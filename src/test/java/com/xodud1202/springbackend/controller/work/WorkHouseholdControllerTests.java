@@ -14,6 +14,8 @@ import java.util.Map;
 
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import org.springframework.http.MediaType;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class WorkHouseholdControllerTests {
@@ -33,5 +35,23 @@ class WorkHouseholdControllerTests {
             .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(jsonPath("$.month").value("202612"));
         verify(service).getMonth(7L, YearMonth.of(2026, 12));
+    }
+    @Test
+    void updatesOnlyForAuthenticatedSessionOwner() throws Exception {
+        var service = mock(HouseholdService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new WorkHouseholdController(service))
+            .setControllerAdvice(new GlobalRestExceptionHandler()).build();
+        String path = "/api/work/household/entries/19";
+        String body = """
+            {"methodId":1,"type":"EXPENSE","date":"2026-11-19","description":"수정","amount":12345,"memo":"메모"}
+            """;
+        mvc.perform(put(path).contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+        var session = new MockHttpSession();
+        WorkSessionPolicy.applyAuthenticatedSession(session, 7L);
+        mvc.perform(put(path).session(session).param("owner", "8").contentType(MediaType.APPLICATION_JSON).content(body))
+            .andExpect(status().isNoContent()).andExpect(header().string("Cache-Control", "no-store"));
+        verify(service).updateEntry(eq(7L), eq(19L), argThat(entry -> entry.amount() == 12345L && "메모".equals(entry.memo())));
     }
 }

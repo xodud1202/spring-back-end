@@ -54,6 +54,21 @@ class HouseholdMapperTests {
             assertEquals(1, mapper.selectEntries(8L, "202612", start, start.plusMonths(1)).size());
             var jan = mapper.selectEntries(7L, "202701", start.plusMonths(1), start.plusMonths(2));
             assertEquals(java.util.List.of(2L, 5L, 1L), jan.stream().map(HouseholdEntry::id).toList());
+            var prior = mapper.selectEntryForUpdate(7L, 1L);
+            assertEquals("202612", prior.billMonth());
+            assertNull(mapper.selectEntryForUpdate(8L, 1L));
+            var revised = new com.xodud1202.springbackend.domain.work.household.HouseholdEntryRequest(1L, "EXPENSE",
+                prior.date(), "수정 검증", 12345L, null, null, true, "수정 메모");
+            assertEquals(0, mapper.updateEntry(8L, 1L, revised, prior.billMonth()));
+            assertEquals(0, mapper.updateEntry(7L, 4L, revised, prior.billMonth()));
+            assertEquals(1, mapper.updateEntry(7L, 1L, revised, prior.billMonth()));
+            var updated = mapper.selectEntryForUpdate(7L, 1L);
+            assertEquals("수정 메모", updated.memo());
+            assertEquals(12345, updated.amount());
+            assertEquals("202612", updated.billMonth());
+            var nov = start.minusMonths(1);
+            assertEquals(java.util.List.of(1L), mapper.selectEntries(7L, "202611", nov, start)
+                .stream().map(HouseholdEntry::id).toList());
             var purchase = new com.xodud1202.springbackend.domain.work.household.HouseholdEntryRequest(2L, "EXPENSE",
                 start.plusDays(6), "등록 검증", 3500L, null, null, true, "메모");
             assertEquals(0, mapper.insertEntry(8L, purchase, null));
