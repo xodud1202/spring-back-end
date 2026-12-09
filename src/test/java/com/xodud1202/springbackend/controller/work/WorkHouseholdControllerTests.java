@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import org.springframework.http.MediaType;
@@ -36,6 +37,27 @@ class WorkHouseholdControllerTests {
             .andExpect(jsonPath("$.month").value("202612"));
         verify(service).getMonth(7L, YearMonth.of(2026, 12));
     }
+    @Test
+    void deletesOnlyForAuthenticatedSessionOwner() throws Exception {
+        var service = mock(HouseholdService.class);
+        var mvc = MockMvcBuilders.standaloneSetup(new WorkHouseholdController(service))
+            .setControllerAdvice(new GlobalRestExceptionHandler()).build();
+        String path = "/api/work/household/entries/19";
+        mvc.perform(delete(path)).andExpect(status().isUnauthorized());
+        verifyNoInteractions(service);
+
+        var session = new MockHttpSession();
+        WorkSessionPolicy.applyAuthenticatedSession(session, 7L);
+        when(service.deleteEntry(7L, 19L)).thenReturn(true);
+        mvc.perform(delete(path).session(session).param("owner", "8"))
+            .andExpect(status().isNoContent()).andExpect(header().string("Cache-Control", "no-store"));
+        mvc.perform(delete("/api/work/household/entries/20").session(session))
+            .andExpect(status().isNotFound()).andExpect(header().string("Cache-Control", "no-store"));
+        verify(service).deleteEntry(7L, 19L);
+        verify(service).deleteEntry(7L, 20L);
+        verifyNoMoreInteractions(service);
+    }
+
     @Test
     void updatesOnlyForAuthenticatedSessionOwner() throws Exception {
         var service = mock(HouseholdService.class);

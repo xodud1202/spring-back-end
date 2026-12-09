@@ -17,6 +17,7 @@ public interface HouseholdMapper {
     HouseholdMethod selectMethod(@Param("owner") long owner, @Param("id") long id);
     int insertMethod(@Param("owner") long owner, @Param("method") HouseholdMethodRequest method);
     int updateMethod(@Param("owner") long owner, @Param("id") long id, @Param("method") HouseholdMethodRequest method);
+    int deleteEntry(@Param("owner") long owner, @Param("id") long id);
     HouseholdEntry selectEntryForUpdate(@Param("owner") long owner, @Param("id") long id);
     int updateEntry(@Param("owner") long owner, @Param("id") long id, @Param("entry") HouseholdEntryRequest entry,
                     @Param("billMonth") String billMonth);

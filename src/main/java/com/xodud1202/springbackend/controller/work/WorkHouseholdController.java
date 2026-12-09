@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -53,6 +54,13 @@ public class WorkHouseholdController extends WorkControllerSupport {
         householdService.saveEntry(resolveRequiredWorkUserNo(request), input);
         return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore()).build();
     }
+    @DeleteMapping("/entries/{id}")
+    public ResponseEntity<Void> deleteEntry(HttpServletRequest request, @PathVariable("id") long id) {
+        boolean deleted = householdService.deleteEntry(resolveRequiredWorkUserNo(request), id);
+        return ResponseEntity.status(deleted ? HttpStatus.NO_CONTENT : HttpStatus.NOT_FOUND)
+                .cacheControl(CacheControl.noStore()).build();
+    }
+
     @PutMapping("/entries/{id}")
     public ResponseEntity<Void> updateEntry(HttpServletRequest request, @PathVariable("id") long id,
                                              @RequestBody HouseholdEntryRequest input) {

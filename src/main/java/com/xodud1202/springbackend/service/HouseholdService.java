@@ -84,6 +84,11 @@ public class HouseholdService {
         writeEntry(owner, previous, entry);
     }
 
+    @Transactional
+    public boolean deleteEntry(long owner, long id) {
+        return mapper.deleteEntry(owner, id) == 1;
+    }
+
     private void writeEntry(long owner, HouseholdEntry previous, HouseholdEntryRequest entry) {
         if (entry == null || entry.methodId() == null || entry.type() == null || !TYPES.contains(entry.type())
                 || entry.date() == null || entry.date().getYear() < 1000 || entry.date().isAfter(LocalDate.now(SEOUL))

@@ -74,7 +74,18 @@ class HouseholdMapperTests {
             assertEquals(0, mapper.insertEntry(8L, purchase, null));
             assertEquals(1, mapper.insertEntry(7L, purchase, null));
             assertTrue(mapper.selectEntries(7L, "202612", start, start.plusMonths(1)).stream()
+
                 .anyMatch(row -> row.description().equals("등록 검증") && row.billMonth() == null && row.businessYn().equals("Y")));
+
+            assertEquals(0, mapper.deleteEntry(8L, 1L));
+            assertEquals(0, mapper.deleteEntry(7L, 4L));
+            assertEquals(1, mapper.deleteEntry(7L, 1L));
+            assertEquals(0, mapper.deleteEntry(7L, 1L));
+            assertTrue(mapper.selectEntries(7L, "202611", nov, start).isEmpty());
+            assertEquals(java.util.List.of(2L, 5L), mapper.selectEntries(7L, "202701", start.plusMonths(1), start.plusMonths(2))
+                .stream().map(HouseholdEntry::id).toList());
+            assertEquals(java.util.List.of(4L), mapper.selectEntries(8L, "202612", start, start.plusMonths(1))
+                .stream().map(HouseholdEntry::id).toList());
         }
     }
 }

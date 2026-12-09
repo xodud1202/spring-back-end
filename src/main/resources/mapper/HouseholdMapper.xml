@@ -57,6 +57,11 @@
         WHERE T.TXN_ID = #{id} AND M.USER_ID = #{owner}
         FOR UPDATE
     </select>
+    <delete id="deleteEntry">
+        DELETE FROM HOUSEHOLD_TXN
+        WHERE TXN_ID = #{id}
+          AND PAYMENT_METHOD_ID IN (SELECT M.PAYMENT_METHOD_ID FROM HOUSEHOLD_PAYMENT_METHOD M WHERE M.USER_ID = #{owner})
+    </delete>
     <update id="updateEntry">
         UPDATE HOUSEHOLD_TXN
         SET PAYMENT_METHOD_ID = #{entry.methodId}, TXN_TYPE = #{entry.type}, TXN_DATE = #{entry.date},
