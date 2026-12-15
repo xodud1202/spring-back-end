@@ -31,7 +31,8 @@ public class HouseholdAppController {
     public record Session(String accessToken, String refreshToken, User user) {}
     public record Method(String id, String name, String type, String issuerCode, String last4) {}
     public record Entry(String id, String date, String title, long amount, String type, String category,
-                        String method, String cashDate, String cashFlow) {}
+                        String method, String cashDate, String cashFlow, String methodId, String fromMethodId, String fromMethod) {}
+    public record Funding(String fromMethodId) {}
     public record Import(String id, String eventKey, String issuerCode, String last4, String title,
                          Long amount, String type, String date, String status) {}
     public record ImportInput(String sourceApp, String eventKey, String issuerCode, String last4,
@@ -119,17 +120,38 @@ public class HouseholdAppController {
         var start=YearMonth.parse(month,DateTimeFormatter.ofPattern("uuuuMM")).atDay(1);
         var end=start.plusMonths(1);
         var entries=db.query("""
-            SELECT T.TXN_ID,T.TXN_DATE,T.DESCRIPTION,T.AMOUNT,T.TXN_TYPE,T.CATEGORY_CD,P.METHOD_NAME,T.CASH_DATE,T.CASH_FLOW
+            SELECT T.TXN_ID,T.TXN_DATE,T.DESCRIPTION,T.AMOUNT,T.TXN_TYPE,T.CATEGORY_CD,P.METHOD_NAME,T.CASH_DATE,T.CASH_FLOW,T.PAYMENT_METHOD_ID,F.PAYMENT_METHOD_ID,F.METHOD_NAME
             FROM household.HOUSEHOLD_TXN T LEFT JOIN household.HOUSEHOLD_PAYMENT_METHOD P
               ON P.USER_ID=T.USER_ID AND P.PAYMENT_METHOD_ID=T.PAYMENT_METHOD_ID
+            LEFT JOIN household.HOUSEHOLD_PAYMENT_METHOD F ON F.USER_ID=T.USER_ID AND F.PAYMENT_METHOD_ID=T.FROM_METHOD_ID
             WHERE T.USER_ID=? AND T.DELETED_AT IS NULL
               AND ((T.TXN_DATE>=? AND T.TXN_DATE<?) OR (T.CASH_DATE>=? AND T.CASH_DATE<?))
             ORDER BY T.TXN_DATE DESC,T.TXN_ID DESC
             """,(r,i)->new Entry(r.getString(1),r.getString(2),r.getString(3),r.getLong(4),r.getString(5),
-                r.getString(6),r.getString(7),r.getString(8),r.getString(9)),owner,start,end,start,end);
+                r.getString(6),r.getString(7),r.getString(8),r.getString(9),r.getString(10),r.getString(11),r.getString(12)),owner,start,end,start,end);
         var pending=db.query(IMPORT+" WHERE USER_ID=? AND REVIEW_STATUS='PENDING' ORDER BY IMPORT_ID DESC LIMIT 100",this::readImport,owner);
         return new Month(entries, methods(owner),pending);
     }
+
+    @PutMapping("/entries/{id}/funding") @ResponseStatus(HttpStatus.NO_CONTENT) @Transactional
+    public void setFunding(@RequestHeader(value="Authorization",required=false) String bearer,
+                           @PathVariable String id,@RequestBody Funding input) {
+        long owner=owner(bearer), entryId=positiveId(id);
+        Long bank=input.fromMethodId()==null?null:positiveId(input.fromMethodId());
+        if(bank!=null && db.queryForList("""
+            SELECT PAYMENT_METHOD_ID FROM household.HOUSEHOLD_PAYMENT_METHOD
+            WHERE USER_ID=? AND PAYMENT_METHOD_ID=? AND METHOD_TYPE='BANK' AND ACTIVE_YN='Y'
+            """,Long.class,owner,bank).isEmpty()) throw missing();
+        if(db.queryForList("""
+            SELECT TXN_ID FROM household.HOUSEHOLD_TXN
+            WHERE USER_ID=? AND TXN_ID=? AND TXN_TYPE='CARD_PAYMENT' AND DELETED_AT IS NULL FOR UPDATE
+            """,Long.class,owner,entryId).isEmpty()) throw missing();
+        db.update("""
+            UPDATE household.HOUSEHOLD_TXN SET FROM_METHOD_ID=?
+            WHERE USER_ID=? AND TXN_ID=? AND TXN_TYPE='CARD_PAYMENT' AND DELETED_AT IS NULL
+            """,bank,owner,entryId);
+    }
+
     @PostMapping("/methods") @Transactional
     public Method method(@RequestHeader(value="Authorization",required=false) String bearer,@RequestBody Method input) {
         long owner=owner(bearer);
@@ -236,7 +258,7 @@ public class HouseholdAppController {
         return new Import(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),
             r.getObject(6,Long.class),r.getString(7),utc==null?null:utc.atZone(ZoneOffset.UTC).withZoneSameInstant(KOREA).toLocalDate().toString(),r.getString(9));
     }
-    private long owner(String bearer) {
+    long owner(String bearer) {
         if(bearer==null || !bearer.startsWith("Bearer ")) throw unauthorized();
         var owners=db.query("SELECT USER_ID FROM household.HOUSEHOLD_APP_SESSION WHERE ACCESS_HASH=? AND ACCESS_EXPIRES>UTC_TIMESTAMP() AND REFRESH_EXPIRES>UTC_TIMESTAMP()",
             (r,i)->r.getLong(1),tokenHash(bearer.substring(7)));
