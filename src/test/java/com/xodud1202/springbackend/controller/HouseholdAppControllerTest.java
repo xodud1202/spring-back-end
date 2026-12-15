@@ -75,6 +75,12 @@ class HouseholdAppControllerTest {
       .andExpect(status.isCreated());
    assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM household.HOUSEHOLD_TXN WHERE CASH_FLOW='INTERNAL' AND FROM_METHOD_ID=33 AND TO_METHOD_ID=34 AND AMOUNT=1234",Integer.class));
    assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM household.HOUSEHOLD_TXN WHERE TXN_TYPE='EXPENSE' AND CASH_FLOW='OUT' AND AMOUNT=10000 AND CASH_DATE='2026-12-12' AND PAYMENT_METHOD_ID=33",Integer.class));
+   mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(manualPath)
+      .header("Authorization","Bearer "+token).contentType("application/json")
+      .content("{\"date\":\"2026-12-12\",\"title\":\"received\",\"amount\":12345,\"methodId\":\"34\",\"type\":\"INCOME\"}"))
+      .andExpect(status.isCreated())
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.cashFlow").value("IN"));
+   assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM household.HOUSEHOLD_TXN WHERE TXN_TYPE='INCOME' AND CASH_FLOW='IN' AND AMOUNT=12345 AND CASH_DATE='2026-12-12' AND PAYMENT_METHOD_ID=34",Integer.class));
    var reviewPath="/api/household-app/imports/404/resolve";
    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(reviewPath)
       .header("Authorization","Bearer "+token).contentType("application/json").content("{\"methodId\":\"33\"}"))

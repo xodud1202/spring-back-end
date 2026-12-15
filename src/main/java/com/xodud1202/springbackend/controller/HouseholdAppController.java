@@ -142,7 +142,7 @@ public class HouseholdAppController {
                                    @RequestBody ManualTransfer input) {
         long owner=owner(bearer);
         boolean internal="TRANSFER".equals(input.type());
-        if(!internal && !"EXPENSE".equals(input.type())) throw bad();
+        if(!internal && !"EXPENSE".equals(input.type()) && !"INCOME".equals(input.type())) throw bad();
         var date=parseDate(input.date());
         String title=optional(input.title(),200);
         Long amount=input.amount();
@@ -153,7 +153,7 @@ public class HouseholdAppController {
         var methods=db.query(METHOD+" WHERE USER_ID=? AND ACTIVE_YN='Y' AND METHOD_TYPE='BANK' AND PAYMENT_METHOD_ID IN (?,?) ORDER BY PAYMENT_METHOD_ID FOR UPDATE",this::readMethod,owner,from,to==null?from:to);
         if(methods.size()!=(internal?2:1)) throw missing();
         var fromMethod=methods.stream().filter(x->Long.toString(from).equals(x.id())).findFirst().orElseThrow(HouseholdAppController::missing);
-        String flow=internal?"INTERNAL":"OUT";
+        String flow=internal?"INTERNAL":"INCOME".equals(input.type())?"IN":"OUT";
         db.update("""
             INSERT INTO household.HOUSEHOLD_TXN
             (USER_ID,TXN_TYPE,TXN_DATE,CASH_DATE,CASH_FLOW,PAYMENT_METHOD_ID,AMOUNT,DESCRIPTION,FROM_METHOD_ID,TO_METHOD_ID,SOURCE_TYPE)
