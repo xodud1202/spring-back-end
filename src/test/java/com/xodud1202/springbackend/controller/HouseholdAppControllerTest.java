@@ -1,0 +1,67 @@
+package com.xodud1202.springbackend.controller;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.web.server.ResponseStatusException;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class HouseholdAppControllerTest {
+ @Test void missingGoogleConfigurationFailsClosed() throws Exception {
+   var db=mock(JdbcTemplate.class);
+   var controller=new HouseholdAppController(db, "");
+   var failure=assertThrows(ResponseStatusException.class,()->controller.login(new HouseholdAppController.Login("fake")));
+   assertEquals(503,failure.getStatusCode().value());
+   verifyNoInteractions(db);
+ }
+ @Test void absentOrMalformedTokenNeverQueriesDb() throws Exception {
+   var db=mock(JdbcTemplate.class);
+   var controller=new HouseholdAppController(db, "");
+   for(String authorization: new String[]{null,"Basic a","Bearer x","Bearer "}) {
+     var failure=assertThrows(ResponseStatusException.class,()->controller.month(authorization,"202612"));
+     assertEquals(401,failure.getStatusCode().value());
+   }
+   verifyNoInteractions(db);
+ }
+ @Test void monthAndResolveDoNotSeeAnotherAccountThroughMvc() throws Exception {
+   var data=new org.springframework.jdbc.datasource.DriverManagerDataSource(
+      "jdbc:h2:mem:householdApp;MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
+   var db=new JdbcTemplate(data);
+   db.execute("CREATE SCHEMA household");
+   db.execute("CREATE ALIAS IF NOT EXISTS UTC_TIMESTAMP AS $$ java.time.LocalDateTime utc() { return java.time.LocalDateTime.now(java.time.ZoneOffset.UTC); } $$");
+   db.execute("CREATE TABLE household.HOUSEHOLD_APP_SESSION (USER_ID BIGINT,ACCESS_HASH VARCHAR(64),ACCESS_EXPIRES TIMESTAMP,REFRESH_EXPIRES TIMESTAMP)");
+   db.execute("CREATE TABLE household.HOUSEHOLD_PAYMENT_METHOD (USER_ID BIGINT,PAYMENT_METHOD_ID BIGINT,METHOD_NAME VARCHAR(50),METHOD_TYPE VARCHAR(20),ISSUER_CD VARCHAR(30),CARD_LAST4 VARCHAR(4),ACTIVE_YN CHAR(1),DISP_ORD INT)");
+   db.execute("CREATE TABLE household.HOUSEHOLD_TXN (USER_ID BIGINT,TXN_ID BIGINT AUTO_INCREMENT,TXN_DATE DATE,DESCRIPTION VARCHAR(100),AMOUNT BIGINT,TXN_TYPE VARCHAR(20),CATEGORY_CD VARCHAR(30),PAYMENT_METHOD_ID BIGINT,CASH_DATE DATE,CASH_FLOW VARCHAR(10),DELETED_AT TIMESTAMP,SOURCE_TYPE VARCHAR(10))");
+   db.execute("CREATE TABLE household.HOUSEHOLD_IMPORT (USER_ID BIGINT,IMPORT_ID BIGINT,EVENT_KEY VARCHAR(64),ISSUER_CD VARCHAR(30),CARD_LAST4 CHAR(4),PARTY_LABEL VARCHAR(100),AMOUNT BIGINT,EVENT_TYPE VARCHAR(20),EVENT_AT_UTC TIMESTAMP,REVIEW_STATUS VARCHAR(10),TXN_ID BIGINT)");
+   var token="A".repeat(43);
+   var hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(token.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+   db.update("INSERT INTO household.HOUSEHOLD_APP_SESSION VALUES (1,?,'2099-12-31','2099-12-31')",hash);
+   db.update("INSERT INTO household.HOUSEHOLD_PAYMENT_METHOD VALUES(1,11,'my card','CREDIT','KB_CARD','0123','Y',0),(2,22,'other card','CREDIT','KB_CARD','0123','Y',0)");
+   db.update("INSERT INTO household.HOUSEHOLD_TXN VALUES(1,101,'2026-12-11','mine',5000,'EXPENSE',null,11,null,'NONE',null,null),(2,202,'2026-12-11','other',5000,'EXPENSE',null,22,null,'NONE',null,null)");
+   db.update("INSERT INTO household.HOUSEHOLD_IMPORT VALUES(2,302,REPEAT('1',64),'KB_CARD','0123','private',5000,'EXPENSE','2026-12-11','PENDING',null)");
+   var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(new HouseholdAppController(db,"")).build();
+   mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/household-app/month").queryParam("month","202612").header("Authorization","Bearer "+token))
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.transactions.length()").value(1))
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.transactions[0].id").value("101"))
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.pending.length()").value(0));
+   mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/household-app/imports/302/resolve")
+      .header("Authorization","Bearer "+token).contentType("application/json").content("{\"methodId\":\"11\"}"))
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+   db.update("INSERT INTO household.HOUSEHOLD_PAYMENT_METHOD VALUES(1,33,'Bank','BANK','KB_BANK',null,'Y',1)");
+   db.update("INSERT INTO household.HOUSEHOLD_IMPORT VALUES(1,404,REPEAT('2',64),'KB_BANK',null,'test payment',5000,'TRANSFER','2026-12-11','PENDING',null)");
+   var reviewPath="/api/household-app/imports/404/resolve";
+   mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(reviewPath)
+      .header("Authorization","Bearer "+token).contentType("application/json").content("{\"methodId\":\"33\"}"))
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isUnprocessableEntity());
+   assertEquals("PENDING",db.queryForObject("SELECT REVIEW_STATUS FROM household.HOUSEHOLD_IMPORT WHERE IMPORT_ID=404",String.class));
+   mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(reviewPath)
+      .header("Authorization","Bearer "+token).contentType("application/json").content("{\"methodId\":\"33\",\"reviewedType\":\"EXPENSE\"}"))
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.status").value("LINKED"));
+   assertEquals("TRANSFER",db.queryForObject("SELECT EVENT_TYPE FROM household.HOUSEHOLD_IMPORT WHERE IMPORT_ID=404",String.class));
+   assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM household.HOUSEHOLD_TXN WHERE DESCRIPTION='test payment' AND CASH_FLOW='OUT' AND CASH_DATE='2026-12-11' AND TXN_TYPE='EXPENSE'",Integer.class));
+   mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(reviewPath)
+      .header("Authorization","Bearer "+token).contentType("application/json").content("{\"reviewedType\":\"IGNORE\"}"))
+      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isConflict());
+ }
+}
