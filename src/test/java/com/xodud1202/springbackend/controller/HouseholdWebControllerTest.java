@@ -23,13 +23,13 @@ class HouseholdWebControllerTest {
         db.execute("""
           CREATE TABLE household.HOUSEHOLD_PAYMENT_METHOD (USER_ID BIGINT,PAYMENT_METHOD_ID BIGINT AUTO_INCREMENT PRIMARY KEY,
             METHOD_NAME VARCHAR(100),METHOD_TYPE VARCHAR(20),SETTLEMENT_TYPE VARCHAR(10),PAYMENT_DAY INT,BILL_CUTOFF_DAY INT,
-            CUTOFF_MONTHS_BEFORE INT,ISSUER_CD VARCHAR(30),CARD_LAST4 VARCHAR(4),ACTIVE_YN CHAR(1) DEFAULT 'Y',DISP_ORD INT)
+            CUTOFF_MONTHS_BEFORE INT,ISSUER_CD VARCHAR(30),CARD_LAST4 VARCHAR(4),ACTIVE_YN CHAR(1) DEFAULT 'Y',DISP_ORD INT,DEFAULT_FUNDING_METHOD_ID BIGINT)
           """);
         db.execute("""
           CREATE TABLE household.HOUSEHOLD_TXN (USER_ID BIGINT,TXN_ID BIGINT AUTO_INCREMENT PRIMARY KEY,TXN_DATE DATE,
             DESCRIPTION VARCHAR(200),AMOUNT BIGINT,TXN_TYPE VARCHAR(20),CATEGORY_CD VARCHAR(30),PAYMENT_METHOD_ID BIGINT,
             CASH_DATE DATE,CASH_FLOW VARCHAR(10),DELETED_AT TIMESTAMP,SOURCE_TYPE VARCHAR(10),BILL_MONTH CHAR(6),
-            BILL_SOURCE VARCHAR(10),BUSINESS_YN CHAR(1),MEMO VARCHAR(500),FROM_METHOD_ID BIGINT)
+            BILL_SOURCE VARCHAR(10),BUSINESS_YN CHAR(1),MEMO VARCHAR(500),FROM_METHOD_ID BIGINT,FUNDING_CLEARED_YN CHAR(1) DEFAULT 'N')
           """);
         db.execute("""
           CREATE TABLE household.HOUSEHOLD_IMPORT (USER_ID BIGINT,IMPORT_ID BIGINT,EVENT_KEY VARCHAR(64),ISSUER_CD VARCHAR(30),
@@ -95,5 +95,38 @@ class HouseholdWebControllerTest {
         assertEquals(4000L,db.queryForObject("SELECT AMOUNT FROM household.HOUSEHOLD_TXN WHERE TXN_ID=901",Long.class));
         mvc.perform(get("/api/household-app/month").queryParam("month",month).header("Authorization",bearer))
           .andExpect(status().isOk()).andExpect(jsonPath("$.transactions[0].fromMethod").value("bank"));
+        db.update("""
+          INSERT INTO household.HOUSEHOLD_TXN(USER_ID,TXN_ID,TXN_DATE,CASH_DATE,DESCRIPTION,AMOUNT,TXN_TYPE,PAYMENT_METHOD_ID,CASH_FLOW,FUNDING_CLEARED_YN)
+          VALUES (1,902,?,?,'untouched',1500,'CARD_PAYMENT',11,'OUT','N'),(1,903,?,?,'cleared',2000,'CARD_PAYMENT',11,'OUT','Y')
+          """,date,date,date,date);
+        mvc.perform(patch(path+"/methods/11/default-funding").header("Authorization",bearer)
+          .contentType("application/json").content("{\"fundingMethodId\":\"22\"}")).andExpect(status().isNotFound());
+        mvc.perform(patch(path+"/methods/11/default-funding").header("Authorization",bearer)
+          .contentType("application/json").content("{\"fundingMethodId\":\"12\",\"applyToExisting\":true}"))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.updatedCount").value(1)).andExpect(jsonPath("$.method.defaultFundingMethodId").value(12));
+        assertEquals(12L,db.queryForObject("SELECT FROM_METHOD_ID FROM household.HOUSEHOLD_TXN WHERE TXN_ID=902",Long.class));
+        assertNull(db.queryForObject("SELECT FROM_METHOD_ID FROM household.HOUSEHOLD_TXN WHERE TXN_ID=903",Long.class));
+        db.update("INSERT INTO household.HOUSEHOLD_PAYMENT_METHOD(USER_ID,PAYMENT_METHOD_ID,METHOD_NAME,METHOD_TYPE,SETTLEMENT_TYPE) VALUES(1,13,'check','CHECK','IMMEDIATE')");
+        mvc.perform(patch("/api/household-app/methods/13/default-funding").header("Authorization",bearer)
+          .contentType("application/json").content("{\"fundingMethodId\":\"12\"}"))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.method.defaultFundingMethodId").value("12"));
+        var payment="{\"methodId\":11,\"type\":\"CARD_PAYMENT\",\"date\":\""+date+"\",\"description\":\"new card bill\",\"billMonth\":\""+month+"\",\"amount\":3000}";
+        mvc.perform(post(path+"/entries").header("Authorization",bearer).contentType("application/json").content(payment))
+          .andExpect(status().isCreated());
+        assertEquals(12L,db.queryForObject("SELECT FROM_METHOD_ID FROM household.HOUSEHOLD_TXN WHERE DESCRIPTION='new card bill'",Long.class));
+        var checkPayload="{\"methodId\":13,\"type\":\"EXPENSE\",\"date\":\""+date+"\",\"description\":\"check debit\",\"amount\":123}";
+        mvc.perform(post(path+"/entries").header("Authorization",bearer).contentType("application/json").content(checkPayload))
+          .andExpect(status().isCreated());
+        assertEquals(12L,db.queryForObject("SELECT FROM_METHOD_ID FROM household.HOUSEHOLD_TXN WHERE DESCRIPTION='check debit'",Long.class));
+        assertEquals(13L,db.queryForObject("SELECT PAYMENT_METHOD_ID FROM household.HOUSEHOLD_TXN WHERE DESCRIPTION='check debit'",Long.class));
+        var checkId=db.queryForObject("SELECT TXN_ID FROM household.HOUSEHOLD_TXN WHERE DESCRIPTION='check debit'",Long.class);
+        mvc.perform(put(path+"/entries/"+checkId).header("Authorization",bearer).contentType("application/json")
+          .content(checkPayload.substring(0,checkPayload.length()-1)+",\"useDefaultFunding\":false}"))
+          .andExpect(status().isNoContent());
+        assertNull(db.queryForObject("SELECT FROM_METHOD_ID FROM household.HOUSEHOLD_TXN WHERE TXN_ID=?",Long.class,checkId));
+        mvc.perform(patch(path+"/methods/13/default-funding").header("Authorization",bearer)
+          .contentType("application/json").content("{\"fundingMethodId\":\"12\",\"applyToExisting\":true}"))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.updatedCount").value(0));
+        assertEquals("Y",db.queryForObject("SELECT FUNDING_CLEARED_YN FROM household.HOUSEHOLD_TXN WHERE TXN_ID=?",String.class,checkId));
     }
 }

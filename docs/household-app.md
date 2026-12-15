@@ -14,3 +14,10 @@ No live database or credentials are needed for unit tests. Do not use a public G
 
 ### Bank transfer review
 POST /imports/{id}/resolve accepts an optional reviewedType. For original TRANSFER or UNKNOWN, choose EXPENSE, REFUND, or INCOME explicitly and select an owned BANK/WALLET method. Without a choice, no transaction is created (422); the original event type remains in the import, and the linked transaction stores the decision and cash movement. IGNORE can exclude only a pending, unlinked row and does not need a method ID. It cannot clear or delete an already linked transaction.
+
+### Default card funding
+Before deploying this controller revision, apply docs/sql/household-default-funding.sql on the existing household schema. No rows are populated by the DDL; the old server continues operating with the added nullable/defaulted fields. Existing eshop APIs and models are unchanged. A DBA should verify both columns and the owner-safe foreign key, since MySQL DDL is not one transaction across the two statements.
+
+PATCH /methods/{id}/default-funding or /web/methods/{id}/default-funding takes {fundingMethodId: string|null, applyToExisting?: boolean}. Only an active bank owned by the authenticated user is allowed. Existing non-null assignments and explicit clears are not overwritten. Credit card payments and immediate check card transactions are eligible; billed purchases stay out of cash totals. If changing a card default only, past data continues using its persisted account. Removing a card default does not clear old transaction assignments.
+
+For web transaction POST/PUT, useDefaultFunding=true applies the current default on that write. A supplied fromMethodId without true is deliberate assignment. useDefaultFunding=false with no fromMethodId is deliberate unassignment, even when later bulk fill is requested. An omitted flag on same-method edits preserves the persisted assignment; new eligible rows use the default when unset. Android PUT /entries/{id}/funding with a null fromMethodId is deliberate unassignment. Month reads return only stored transaction funding, never a read-time fallback.

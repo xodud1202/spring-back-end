@@ -29,10 +29,12 @@ public class HouseholdAppController {
     public record Login(String idToken) {}
     public record Refresh(String refreshToken) {}
     public record Session(String accessToken, String refreshToken, User user) {}
-    public record Method(String id, String name, String type, String issuerCode, String last4) {}
+    public record Method(String id, String name, String type, String issuerCode, String last4, String defaultFundingMethodId, @com.fasterxml.jackson.annotation.JsonIgnore String settlementType) {}
     public record Entry(String id, String date, String title, long amount, String type, String category,
                         String method, String cashDate, String cashFlow, String methodId, String fromMethodId, String fromMethod) {}
     public record Funding(String fromMethodId) {}
+    public record DefaultFunding(String fundingMethodId, Boolean applyToExisting) {}
+    public record DefaultFundingResult(Method method, int updatedCount) {}
     public record Import(String id, String eventKey, String issuerCode, String last4, String title,
                          Long amount, String type, String date, String status) {}
     public record ImportInput(String sourceApp, String eventKey, String issuerCode, String last4,
@@ -43,7 +45,7 @@ public class HouseholdAppController {
     private final GoogleIdTokenVerifier verifier;
     private final SecureRandom random = new SecureRandom();
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
-    private static final String METHOD = "SELECT PAYMENT_METHOD_ID, METHOD_NAME, METHOD_TYPE, ISSUER_CD, CARD_LAST4 FROM household.HOUSEHOLD_PAYMENT_METHOD ";
+    private static final String METHOD = "SELECT PAYMENT_METHOD_ID, METHOD_NAME, METHOD_TYPE, ISSUER_CD, CARD_LAST4, DEFAULT_FUNDING_METHOD_ID, SETTLEMENT_TYPE FROM household.HOUSEHOLD_PAYMENT_METHOD ";
     private static final String IMPORT = "SELECT IMPORT_ID, EVENT_KEY, ISSUER_CD, CARD_LAST4, PARTY_LABEL, AMOUNT, EVENT_TYPE, EVENT_AT_UTC, REVIEW_STATUS, TXN_ID FROM household.HOUSEHOLD_IMPORT ";
     private static final Set<String> TYPES = Set.of("EXPENSE","REFUND","INCOME");
     private static final Set<String> METHODS = Set.of("BANK","WALLET","CASH","CREDIT","CHECK","HIPASS");
@@ -144,12 +146,42 @@ public class HouseholdAppController {
             """,Long.class,owner,bank).isEmpty()) throw missing();
         if(db.queryForList("""
             SELECT TXN_ID FROM household.HOUSEHOLD_TXN
-            WHERE USER_ID=? AND TXN_ID=? AND TXN_TYPE='CARD_PAYMENT' AND DELETED_AT IS NULL FOR UPDATE
+            WHERE USER_ID=? AND TXN_ID=? AND DELETED_AT IS NULL AND (TXN_TYPE='CARD_PAYMENT' OR (TXN_TYPE IN ('EXPENSE','REFUND') AND CASH_FLOW IN ('IN','OUT') AND EXISTS (SELECT 1 FROM household.HOUSEHOLD_PAYMENT_METHOD C WHERE C.USER_ID=HOUSEHOLD_TXN.USER_ID AND C.PAYMENT_METHOD_ID=HOUSEHOLD_TXN.PAYMENT_METHOD_ID AND C.METHOD_TYPE='CHECK'))) FOR UPDATE
             """,Long.class,owner,entryId).isEmpty()) throw missing();
         db.update("""
+            UPDATE household.HOUSEHOLD_TXN SET FROM_METHOD_ID=?, FUNDING_CLEARED_YN=?
+            WHERE USER_ID=? AND TXN_ID=? AND DELETED_AT IS NULL AND (TXN_TYPE='CARD_PAYMENT' OR (TXN_TYPE IN ('EXPENSE','REFUND') AND CASH_FLOW IN ('IN','OUT') AND EXISTS (SELECT 1 FROM household.HOUSEHOLD_PAYMENT_METHOD C WHERE C.USER_ID=HOUSEHOLD_TXN.USER_ID AND C.PAYMENT_METHOD_ID=HOUSEHOLD_TXN.PAYMENT_METHOD_ID AND C.METHOD_TYPE='CHECK')))
+            """,bank,bank==null?"Y":"N",owner,entryId);
+    }
+
+    @PatchMapping("/methods/{id}/default-funding") @Transactional
+    public DefaultFundingResult setDefaultFunding(@RequestHeader(value="Authorization",required=false) String bearer,
+                                                  @PathVariable String id,@RequestBody DefaultFunding input) {
+        long owner=owner(bearer), cardId=positiveId(id);
+        var rows=db.query(METHOD+" WHERE USER_ID=? AND PAYMENT_METHOD_ID=? AND ACTIVE_YN='Y' FOR UPDATE",this::readMethod,owner,cardId);
+        if(rows.isEmpty()) throw missing();
+        var card=rows.getFirst();
+        if(!Set.of("CREDIT","CHECK","HIPASS").contains(card.type)) throw bad();
+        Long bank=activeFunding(owner,input.fundingMethodId);
+        if(input.fundingMethodId!=null && bank==null) throw missing();
+        if(bank==null && Boolean.TRUE.equals(input.applyToExisting)) throw bad();
+        db.update("UPDATE household.HOUSEHOLD_PAYMENT_METHOD SET DEFAULT_FUNDING_METHOD_ID=? WHERE USER_ID=? AND PAYMENT_METHOD_ID=?",bank,owner,cardId);
+        int count=bank!=null && Boolean.TRUE.equals(input.applyToExisting)? db.update("""
             UPDATE household.HOUSEHOLD_TXN SET FROM_METHOD_ID=?
-            WHERE USER_ID=? AND TXN_ID=? AND TXN_TYPE='CARD_PAYMENT' AND DELETED_AT IS NULL
-            """,bank,owner,entryId);
+            WHERE USER_ID=? AND PAYMENT_METHOD_ID=? AND DELETED_AT IS NULL
+              AND FROM_METHOD_ID IS NULL AND FUNDING_CLEARED_YN='N' AND CASH_DATE IS NOT NULL
+              AND (TXN_TYPE='CARD_PAYMENT' OR (?='CHECK' AND TXN_TYPE IN ('EXPENSE','REFUND') AND CASH_FLOW IN ('IN','OUT')))
+            """,bank,owner,cardId,card.type):0;
+        return new DefaultFundingResult(new Method(card.id,card.name,card.type,card.issuerCode,card.last4,
+            bank==null?null:bank.toString(),card.settlementType),count);
+    }
+
+    Long activeFunding(long owner,String bank) {
+        if(bank==null)return null;
+        return db.queryForList("""
+            SELECT PAYMENT_METHOD_ID FROM household.HOUSEHOLD_PAYMENT_METHOD
+            WHERE USER_ID=? AND PAYMENT_METHOD_ID=? AND METHOD_TYPE='BANK' AND ACTIVE_YN='Y'
+            """,Long.class,owner,positiveId(bank)).stream().findFirst().orElse(null);
     }
 
     @PostMapping("/methods") @Transactional
@@ -162,7 +194,7 @@ public class HouseholdAppController {
             VALUES (?,?,?,?,?,?)
             """,owner,name,input.type,isBilled(input.type)?"BILLED":"IMMEDIATE",issuer,last4);
         var id=db.queryForObject("SELECT LAST_INSERT_ID()",String.class);
-        var row=new Method(id,name,input.type,issuer,last4);
+        var row=new Method(id,name,input.type,issuer,last4,null,isBilled(input.type)?"BILLED":"IMMEDIATE");
         if (issuer!=null && last4!=null && matching(owner,issuer,last4).size()==1) {
             var pending=db.query(IMPORT+" WHERE USER_ID=? AND REVIEW_STATUS='PENDING' AND ISSUER_CD=? AND CARD_LAST4=? AND TXN_ID IS NULL ORDER BY IMPORT_ID LIMIT 100 FOR UPDATE",this::readImport,owner,issuer,last4);
             for(var p:pending) if(canPost(p)) post(owner,p,row);
@@ -221,7 +253,7 @@ public class HouseholdAppController {
     }
 
     private Import post(long owner, Import entry, Method method) {
-        boolean billed=isBilled(method.type) && !"INCOME".equals(entry.type);
+        boolean billed="BILLED".equals(method.settlementType) && !"INCOME".equals(entry.type);
         String cash=billed?"NONE":"EXPENSE".equals(entry.type)?"OUT":"IN";
         var day=parseDate(entry.date);
         long id=Long.parseLong(entry.id), mid=Long.parseLong(method.id);
@@ -236,9 +268,9 @@ public class HouseholdAppController {
         } else {
             db.update("""
                 INSERT INTO household.HOUSEHOLD_TXN (USER_ID,TXN_TYPE,TXN_DATE,CASH_DATE,CASH_FLOW,
-                  PAYMENT_METHOD_ID,AMOUNT,DESCRIPTION,SOURCE_TYPE)
-                VALUES (?,?,?,?,?,?,?,?,'MOBILE')
-                """,owner,entry.type,day,billed?null:day,cash,mid,entry.amount,entry.title);
+                  PAYMENT_METHOD_ID,AMOUNT,DESCRIPTION,FROM_METHOD_ID,SOURCE_TYPE)
+                VALUES (?,?,?,?,?,?,?,?,?,'MOBILE')
+                """,owner,entry.type,day,billed?null:day,cash,mid,entry.amount,entry.title,!billed&&"CHECK".equals(method.type)&&!"INCOME".equals(entry.type)?activeFunding(owner,method.defaultFundingMethodId):null);
             var newId=db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
             db.update("UPDATE household.HOUSEHOLD_IMPORT SET TXN_ID=?,REVIEW_STATUS='LINKED' WHERE USER_ID=? AND IMPORT_ID=?",newId,owner,id);
         }
@@ -251,7 +283,7 @@ public class HouseholdAppController {
         return db.query(METHOD+" WHERE USER_ID=? AND ACTIVE_YN='Y' AND ISSUER_CD=? AND CARD_LAST4=? LIMIT 2",this::readMethod,owner,issuer,last4);
     }
     private Method readMethod(java.sql.ResultSet r,int i) throws java.sql.SQLException {
-        return new Method(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5));
+        return new Method(r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getString(6),r.getString(7));
     }
     private Import readImport(java.sql.ResultSet r,int i) throws java.sql.SQLException {
         LocalDateTime utc=r.getObject(8,LocalDateTime.class);

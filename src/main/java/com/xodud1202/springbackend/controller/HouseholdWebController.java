@@ -1,7 +1,6 @@
 package com.xodud1202.springbackend.controller;
 
 import com.xodud1202.springbackend.domain.work.household.HouseholdEntryRequest;
-import com.xodud1202.springbackend.domain.work.household.HouseholdMethod;
 import com.xodud1202.springbackend.domain.work.household.HouseholdMethodRequest;
 import com.xodud1202.springbackend.mapper.CommonMapper;
 import java.sql.ResultSet;
@@ -29,18 +28,22 @@ public class HouseholdWebController {
     private static final Set<String> TYPES=Set.of("EXPENSE","REFUND","INCOME","CARD_PAYMENT");
     private static final String METHOD_SQL="""
         SELECT PAYMENT_METHOD_ID,METHOD_NAME,METHOD_TYPE,PAYMENT_DAY,BILL_CUTOFF_DAY,
-               CUTOFF_MONTHS_BEFORE,ACTIVE_YN,DISP_ORD
+               CUTOFF_MONTHS_BEFORE,ACTIVE_YN,DISP_ORD,DEFAULT_FUNDING_METHOD_ID
         FROM household.HOUSEHOLD_PAYMENT_METHOD WHERE USER_ID=?
         """;
     private static final String ENTRY_SQL="""
         SELECT T.TXN_ID,T.PAYMENT_METHOD_ID,T.TXN_TYPE,T.TXN_DATE,T.DESCRIPTION,T.AMOUNT,
-               T.BILL_MONTH,T.CATEGORY_CD,T.BUSINESS_YN,T.MEMO,T.CASH_DATE,T.CASH_FLOW,T.BILL_SOURCE,T.FROM_METHOD_ID
+               T.BILL_MONTH,T.CATEGORY_CD,T.BUSINESS_YN,T.MEMO,T.CASH_DATE,T.CASH_FLOW,T.BILL_SOURCE,T.FROM_METHOD_ID,T.FUNDING_CLEARED_YN
         FROM household.HOUSEHOLD_TXN T WHERE T.USER_ID=? AND T.DELETED_AT IS NULL
         """;
     public record Entry(long id,long methodId,String type,LocalDate date,String description,long amount,
-        String billMonth,String categoryCode,String businessYn,String memo,LocalDate cashDate,String cashFlow,String billSource,Long fromMethodId) {}
-    public record WebEntryRequest(Long methodId,String type,LocalDate date,String description,Long amount,String billMonth,String categoryCode,boolean business,String memo,Long fromMethodId) {}
-    public record Ledger(String month,List<HouseholdMethod> methods,List<Entry> entries,Map<String,String> categories) {}
+        String billMonth,String categoryCode,String businessYn,String memo,LocalDate cashDate,String cashFlow,String billSource,Long fromMethodId,@com.fasterxml.jackson.annotation.JsonIgnore String fundingClearedYn) {}
+    public record WebEntryRequest(Long methodId,String type,LocalDate date,String description,Long amount,String billMonth,String categoryCode,boolean business,String memo,Long fromMethodId,Boolean useDefaultFunding) {}
+    public record WebMethod(long id,String name,String type,Integer paymentDay,Integer cutoffDay,Integer monthsBefore,
+                            String activeYn,Integer displayOrder,Long defaultFundingMethodId) {
+        boolean hasBillingCycle(){return paymentDay!=null&&cutoffDay!=null&&monthsBefore!=null;}
+    }
+    public record Ledger(String month,List<WebMethod> methods,List<Entry> entries,Map<String,String> categories) {}
     private final HouseholdAppController auth;
     private final JdbcTemplate db;
     private final CommonMapper commonMapper;
@@ -67,6 +70,14 @@ public class HouseholdWebController {
             """,this::entry,owner,start,end,start,end,month,start,end);
         return new Ledger(month,methods,entries,categories());
     }
+
+    @PatchMapping("/methods/{id}/default-funding") @Transactional
+    public WebDefaultFundingResult setDefaultFunding(@RequestHeader(value=AUTH,required=false) String bearer,
+                  @PathVariable long id,@RequestBody HouseholdAppController.DefaultFunding input) {
+        var result=auth.setDefaultFunding(bearer,Long.toString(id),input);
+        return new WebDefaultFundingResult(methodForUpdate(auth.owner(bearer),id),result.updatedCount());
+    }
+    public record WebDefaultFundingResult(WebMethod method,int updatedCount) {}
 
     @PostMapping("/methods") @ResponseStatus(HttpStatus.CREATED) @Transactional
     public void createMethod(@RequestHeader(value=AUTH,required=false) String bearer,@RequestBody HouseholdMethodRequest input){
@@ -162,42 +173,53 @@ public class HouseholdWebController {
         String cashFlow=cashDate==null?"NONE":type.equals("INCOME")||type.equals("REFUND")?"IN":"OUT";
         if(sameCash){cashDate=previous.cashDate();cashFlow=previous.cashFlow();}
         String business=purchase&&input.business()?"Y":"N";
-        Long funding=previous==null||"CARD_PAYMENT".equals(previous.type())?null:previous.fromMethodId();
-        if(type.equals("CARD_PAYMENT")){
-            funding=input.fromMethodId();
-            if(funding!=null && db.queryForList("""
-                SELECT PAYMENT_METHOD_ID FROM household.HOUSEHOLD_PAYMENT_METHOD
-                WHERE USER_ID=? AND PAYMENT_METHOD_ID=? AND METHOD_TYPE='BANK' AND ACTIVE_YN='Y'
-                """,Long.class,owner,funding).isEmpty()) throw bad("출금 계좌를 확인해 주세요.");
+        boolean eligible=type.equals("CARD_PAYMENT")||(purchase&&"CHECK".equals(method.type())&&cashDate!=null);
+        Long funding=null;
+        String cleared="N";
+        if(eligible){
+            if(Boolean.TRUE.equals(input.useDefaultFunding())||(previous==null&&input.useDefaultFunding()==null&&input.fromMethodId()==null)){
+                var configured=method.defaultFundingMethodId();
+                funding=auth.activeFunding(owner,configured==null?null:configured.toString());
+            } else if(input.fromMethodId()!=null){
+                funding=auth.activeFunding(owner,input.fromMethodId().toString());
+                if(funding==null && !(previous!=null&&sameMethod&&Objects.equals(previous.fromMethodId(),input.fromMethodId())))
+                    throw bad("Select an active bank account.");
+                if(funding==null)funding=previous.fromMethodId();
+            } else if(Boolean.FALSE.equals(input.useDefaultFunding())){
+                cleared="Y";
+            } else if(sameMethod&&previous!=null){
+                funding=previous.fromMethodId();
+                cleared=previous.fundingClearedYn();
+            }
         }
         if(previous==null){
             db.update("""
                 INSERT INTO household.HOUSEHOLD_TXN (USER_ID,PAYMENT_METHOD_ID,TXN_TYPE,TXN_DATE,DESCRIPTION,
-                    AMOUNT,BILL_MONTH,BILL_SOURCE,CATEGORY_CD,BUSINESS_YN,MEMO,CASH_DATE,CASH_FLOW,FROM_METHOD_ID,SOURCE_TYPE)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, ?,'MANUAL')
-                """,owner,method.id(),type,date,desc,amount,billMonth,billSource,category,business,input.memo(),cashDate,cashFlow,funding);
+                    AMOUNT,BILL_MONTH,BILL_SOURCE,CATEGORY_CD,BUSINESS_YN,MEMO,CASH_DATE,CASH_FLOW,FROM_METHOD_ID,FUNDING_CLEARED_YN,SOURCE_TYPE)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'MANUAL')
+                """,owner,method.id(),type,date,desc,amount,billMonth,billSource,category,business,input.memo(),cashDate,cashFlow,funding,cleared);
         } else {
             int changed=db.update("""
                 UPDATE household.HOUSEHOLD_TXN SET PAYMENT_METHOD_ID=?,TXN_TYPE=?,TXN_DATE=?,DESCRIPTION=?,
-                    AMOUNT=?,BILL_MONTH=?,BILL_SOURCE=?,CATEGORY_CD=?,BUSINESS_YN=?,MEMO=?,CASH_DATE=?,CASH_FLOW=?,FROM_METHOD_ID=?
+                    AMOUNT=?,BILL_MONTH=?,BILL_SOURCE=?,CATEGORY_CD=?,BUSINESS_YN=?,MEMO=?,CASH_DATE=?,CASH_FLOW=?,FROM_METHOD_ID=?,FUNDING_CLEARED_YN=?
                 WHERE USER_ID=? AND TXN_ID=? AND DELETED_AT IS NULL
                 """,method.id(),type,date,desc,amount,billMonth,billSource,category,business,input.memo(),
-                cashDate,cashFlow,funding,owner,previous.id());
+                cashDate,cashFlow,funding,cleared,owner,previous.id());
             if(changed!=1)throw missing();
         }
     }
-    private HouseholdMethod methodForUpdate(long owner,long id){
+    private WebMethod methodForUpdate(long owner,long id){
         return db.query(METHOD_SQL+" AND PAYMENT_METHOD_ID=? FOR UPDATE",this::method,owner,id)
                  .stream().findFirst().orElseThrow(HouseholdWebController::missing);
     }
-    private HouseholdMethod method(ResultSet r,int row)throws SQLException{
-        return new HouseholdMethod(r.getLong(1),r.getString(2),r.getString(3),r.getObject(4,Integer.class),
-                r.getObject(5,Integer.class),r.getObject(6,Integer.class),r.getString(7),r.getObject(8,Integer.class));
+    private WebMethod method(ResultSet r,int row)throws SQLException{
+        return new WebMethod(r.getLong(1),r.getString(2),r.getString(3),r.getObject(4,Integer.class),
+                r.getObject(5,Integer.class),r.getObject(6,Integer.class),r.getString(7),r.getObject(8,Integer.class),r.getObject(9,Long.class));
     }
     private Entry entry(ResultSet r,int row)throws SQLException{
         return new Entry(r.getLong(1),r.getLong(2),r.getString(3),r.getObject(4,LocalDate.class),r.getString(5),
                 r.getLong(6),r.getString(7),r.getString(8),r.getString(9),r.getString(10),r.getObject(11,LocalDate.class),
-                r.getString(12),r.getString(13),r.getObject(14,Long.class));
+                r.getString(12),r.getString(13),r.getObject(14,Long.class),r.getString(15));
     }
     private Map<String,String> categories(){
         Map<String,String> categories=new LinkedHashMap<>();
