@@ -135,6 +135,25 @@ public class HouseholdAppController {
         return new Month(entries, methods(owner),pending);
     }
 
+    public record EntryTitle(String title) {}
+
+    @PatchMapping("/entries/{id}/title") @ResponseStatus(HttpStatus.NO_CONTENT) @Transactional
+    public void renameEntry(@RequestHeader(value="Authorization",required=false) String bearer,
+                            @PathVariable String id,@RequestBody EntryTitle input) {
+        long owner=owner(bearer), entryId=positiveId(id);
+        String title=optional(input.title(),200);
+        if(title==null) throw bad();
+        var rows=db.queryForList("""
+            SELECT TXN_ID FROM household.HOUSEHOLD_TXN
+            WHERE USER_ID=? AND TXN_ID=? AND DELETED_AT IS NULL FOR UPDATE
+            """,Long.class,owner,entryId);
+        if(rows.isEmpty()) throw missing();
+        db.update("""
+            UPDATE household.HOUSEHOLD_TXN SET DESCRIPTION=?
+            WHERE USER_ID=? AND TXN_ID=? AND DELETED_AT IS NULL
+            """,title,owner,entryId);
+    }
+
     @PutMapping("/entries/{id}/funding") @ResponseStatus(HttpStatus.NO_CONTENT) @Transactional
     public void setFunding(@RequestHeader(value="Authorization",required=false) String bearer,
                            @PathVariable String id,@RequestBody Funding input) {

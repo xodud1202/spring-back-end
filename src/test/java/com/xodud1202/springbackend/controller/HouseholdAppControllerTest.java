@@ -47,6 +47,18 @@ class HouseholdAppControllerTest {
    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/household-app/imports/302/resolve")
       .header("Authorization","Bearer "+token).contentType("application/json").content("{\"methodId\":\"11\"}"))
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
+   var status=org.springframework.test.web.servlet.result.MockMvcResultMatchers.status();
+   for(String id:java.util.List.of("101","202")) {
+     mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/household-app/entries/"+id+"/title")
+       .header("Authorization","Bearer "+token).contentType("application/json").content("{\"title\":\"  New title  \"}"))
+       .andExpect(id.equals("101")?status.isNoContent():status.isNotFound());
+   }
+   mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/household-app/entries/101/title")
+       .header("Authorization","Bearer "+token).contentType("application/json").content("{\"title\":\"  \"}"))
+       .andExpect(status.isBadRequest());
+   assertEquals("New title",db.queryForObject("SELECT DESCRIPTION FROM household.HOUSEHOLD_TXN WHERE TXN_ID=101",String.class));
+   assertEquals("other",db.queryForObject("SELECT DESCRIPTION FROM household.HOUSEHOLD_TXN WHERE TXN_ID=202",String.class));
+   assertEquals(5000L,db.queryForObject("SELECT AMOUNT FROM household.HOUSEHOLD_TXN WHERE TXN_ID=101",Long.class));
    db.update("INSERT INTO household.HOUSEHOLD_PAYMENT_METHOD VALUES(1,33,'Bank','BANK','KB_BANK',null,'Y',1,null,'IMMEDIATE')");
    db.update("INSERT INTO household.HOUSEHOLD_IMPORT VALUES(1,404,REPEAT('2',64),'KB_BANK',null,null,5000,'TRANSFER','2026-12-11','PENDING',null)");
    var reviewPath="/api/household-app/imports/404/resolve";
