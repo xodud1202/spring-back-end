@@ -246,7 +246,16 @@ public class HouseholdAppController {
         if(ambiguous && !Set.of("BANK","WALLET").contains(method.type)) throw bad();
         if(input.reviewedType!=null) {
             // Preserve the original notification classification in IMPORT; the linked TXN records the user's decision.
-            entry=new Import(entry.id,entry.eventKey,entry.issuerCode,entry.last4,entry.title,entry.amount,input.reviewedType,entry.date,entry.status);
+            String title=entry.title;
+            if(title==null && "BANK".equals(method.type)) {
+                title=switch(input.reviewedType) {
+                    case "EXPENSE" -> "은행 출금";
+                    case "INCOME" -> "은행 입금";
+                    case "REFUND" -> "은행 환불";
+                    default -> null;
+                };
+            }
+            entry=new Import(entry.id,entry.eventKey,entry.issuerCode,entry.last4,title,entry.amount,input.reviewedType,entry.date,entry.status);
         }
         if(!canPost(entry)) throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY);
         return post(owner,entry,method);

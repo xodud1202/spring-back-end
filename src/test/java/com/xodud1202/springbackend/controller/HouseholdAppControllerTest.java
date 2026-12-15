@@ -48,7 +48,7 @@ class HouseholdAppControllerTest {
       .header("Authorization","Bearer "+token).contentType("application/json").content("{\"methodId\":\"11\"}"))
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNotFound());
    db.update("INSERT INTO household.HOUSEHOLD_PAYMENT_METHOD VALUES(1,33,'Bank','BANK','KB_BANK',null,'Y',1,null,'IMMEDIATE')");
-   db.update("INSERT INTO household.HOUSEHOLD_IMPORT VALUES(1,404,REPEAT('2',64),'KB_BANK',null,'test payment',5000,'TRANSFER','2026-12-11','PENDING',null)");
+   db.update("INSERT INTO household.HOUSEHOLD_IMPORT VALUES(1,404,REPEAT('2',64),'KB_BANK',null,null,5000,'TRANSFER','2026-12-11','PENDING',null)");
    var reviewPath="/api/household-app/imports/404/resolve";
    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(reviewPath)
       .header("Authorization","Bearer "+token).contentType("application/json").content("{\"methodId\":\"33\"}"))
@@ -59,7 +59,7 @@ class HouseholdAppControllerTest {
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.status").value("LINKED"));
    assertEquals("TRANSFER",db.queryForObject("SELECT EVENT_TYPE FROM household.HOUSEHOLD_IMPORT WHERE IMPORT_ID=404",String.class));
-   assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM household.HOUSEHOLD_TXN WHERE DESCRIPTION='test payment' AND CASH_FLOW='OUT' AND CASH_DATE='2026-12-11' AND TXN_TYPE='EXPENSE'",Integer.class));
+   assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM household.HOUSEHOLD_TXN WHERE DESCRIPTION=? AND CASH_FLOW='OUT' AND CASH_DATE='2026-12-11' AND TXN_TYPE='EXPENSE'",Integer.class,"\uC740\uD589 \uCD9C\uAE08"));
    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(reviewPath)
       .header("Authorization","Bearer "+token).contentType("application/json").content("{\"reviewedType\":\"IGNORE\"}"))
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isConflict());
