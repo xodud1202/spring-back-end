@@ -135,6 +135,34 @@ public class HouseholdAppController {
         return new Month(entries, methods(owner),pending);
     }
 
+    public record ManualTransfer(String date,String title,Long amount,String methodId,String toMethodId,String type) {}
+
+    @PostMapping("/entries/transfers") @ResponseStatus(HttpStatus.CREATED) @Transactional
+    public Entry addManualTransfer(@RequestHeader(value="Authorization",required=false) String bearer,
+                                   @RequestBody ManualTransfer input) {
+        long owner=owner(bearer);
+        boolean internal="TRANSFER".equals(input.type());
+        if(!internal && !"EXPENSE".equals(input.type())) throw bad();
+        var date=parseDate(input.date());
+        String title=optional(input.title(),200);
+        Long amount=input.amount();
+        if(date==null || title==null || amount==null || amount<1 || amount>999999999999999L) throw bad();
+        long from=positiveId(input.methodId());
+        Long to=internal?positiveId(input.toMethodId()):null;
+        if(to!=null && to==from || !internal && input.toMethodId()!=null) throw bad();
+        var methods=db.query(METHOD+" WHERE USER_ID=? AND ACTIVE_YN='Y' AND METHOD_TYPE='BANK' AND PAYMENT_METHOD_ID IN (?,?) ORDER BY PAYMENT_METHOD_ID FOR UPDATE",this::readMethod,owner,from,to==null?from:to);
+        if(methods.size()!=(internal?2:1)) throw missing();
+        var fromMethod=methods.stream().filter(x->Long.toString(from).equals(x.id())).findFirst().orElseThrow(HouseholdAppController::missing);
+        String flow=internal?"INTERNAL":"OUT";
+        db.update("""
+            INSERT INTO household.HOUSEHOLD_TXN
+            (USER_ID,TXN_TYPE,TXN_DATE,CASH_DATE,CASH_FLOW,PAYMENT_METHOD_ID,AMOUNT,DESCRIPTION,FROM_METHOD_ID,TO_METHOD_ID,SOURCE_TYPE)
+            VALUES (?,?,?,?,?,?,?,?,?,?,'MANUAL')
+            """,owner,input.type(),date,date,flow,from,amount,title,internal?from:null,to);
+        Long id=db.queryForObject("SELECT LAST_INSERT_ID()",Long.class);
+        return new Entry(id.toString(),date.toString(),title,amount,input.type(),null,fromMethod.name(),date.toString(),flow,fromMethod.id(),internal?fromMethod.id():null,internal?fromMethod.name():null);
+    }
+
     public record EntryTitle(String title) {}
 
     @PatchMapping("/entries/{id}/title") @ResponseStatus(HttpStatus.NO_CONTENT) @Transactional

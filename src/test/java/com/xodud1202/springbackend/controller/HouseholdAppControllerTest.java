@@ -30,7 +30,7 @@ class HouseholdAppControllerTest {
    db.execute("CREATE ALIAS IF NOT EXISTS UTC_TIMESTAMP AS $$ java.time.LocalDateTime utc() { return java.time.LocalDateTime.now(java.time.ZoneOffset.UTC); } $$");
    db.execute("CREATE TABLE household.HOUSEHOLD_APP_SESSION (USER_ID BIGINT,ACCESS_HASH VARCHAR(64),ACCESS_EXPIRES TIMESTAMP,REFRESH_EXPIRES TIMESTAMP)");
    db.execute("CREATE TABLE household.HOUSEHOLD_PAYMENT_METHOD (USER_ID BIGINT,PAYMENT_METHOD_ID BIGINT,METHOD_NAME VARCHAR(50),METHOD_TYPE VARCHAR(20),ISSUER_CD VARCHAR(30),CARD_LAST4 VARCHAR(4),ACTIVE_YN CHAR(1),DISP_ORD INT,DEFAULT_FUNDING_METHOD_ID BIGINT,SETTLEMENT_TYPE VARCHAR(10))");
-   db.execute("CREATE TABLE household.HOUSEHOLD_TXN (USER_ID BIGINT,TXN_ID BIGINT AUTO_INCREMENT,TXN_DATE DATE,DESCRIPTION VARCHAR(100),AMOUNT BIGINT,TXN_TYPE VARCHAR(20),CATEGORY_CD VARCHAR(30),PAYMENT_METHOD_ID BIGINT,CASH_DATE DATE,CASH_FLOW VARCHAR(10),DELETED_AT TIMESTAMP,SOURCE_TYPE VARCHAR(10),FROM_METHOD_ID BIGINT)");
+   db.execute("CREATE TABLE household.HOUSEHOLD_TXN (USER_ID BIGINT,TXN_ID BIGINT AUTO_INCREMENT,TXN_DATE DATE,DESCRIPTION VARCHAR(100),AMOUNT BIGINT,TXN_TYPE VARCHAR(20),CATEGORY_CD VARCHAR(30),PAYMENT_METHOD_ID BIGINT,CASH_DATE DATE,CASH_FLOW VARCHAR(10),DELETED_AT TIMESTAMP,SOURCE_TYPE VARCHAR(10),FROM_METHOD_ID BIGINT,TO_METHOD_ID BIGINT)");
    db.execute("CREATE TABLE household.HOUSEHOLD_IMPORT (USER_ID BIGINT,IMPORT_ID BIGINT,EVENT_KEY VARCHAR(64),ISSUER_CD VARCHAR(30),CARD_LAST4 CHAR(4),PARTY_LABEL VARCHAR(100),AMOUNT BIGINT,EVENT_TYPE VARCHAR(20),EVENT_AT_UTC TIMESTAMP,REVIEW_STATUS VARCHAR(10),TXN_ID BIGINT)");
    var token="A".repeat(43);
    var hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(token.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
@@ -61,6 +61,20 @@ class HouseholdAppControllerTest {
    assertEquals(5000L,db.queryForObject("SELECT AMOUNT FROM household.HOUSEHOLD_TXN WHERE TXN_ID=101",Long.class));
    db.update("INSERT INTO household.HOUSEHOLD_PAYMENT_METHOD VALUES(1,33,'Bank','BANK','KB_BANK',null,'Y',1,null,'IMMEDIATE')");
    db.update("INSERT INTO household.HOUSEHOLD_IMPORT VALUES(1,404,REPEAT('2',64),'KB_BANK',null,null,5000,'TRANSFER','2026-12-11','PENDING',null)");
+   db.update("INSERT INTO household.HOUSEHOLD_PAYMENT_METHOD VALUES(1,34,'Second bank','BANK',null,null,'Y',2,null,'IMMEDIATE')");
+   var manualPath="/api/household-app/entries/transfers";
+   for(String methodId:java.util.List.of("34","22")) {
+     var body="{\"date\":\"2026-12-12\",\"title\":\"move\",\"amount\":1234,\"methodId\":\"33\",\"toMethodId\":\""+methodId+"\",\"type\":\"TRANSFER\"}";
+     mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(manualPath)
+        .header("Authorization","Bearer "+token).contentType("application/json").content(body))
+        .andExpect(methodId.equals("34")?status.isCreated():status.isNotFound());
+   }
+   mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(manualPath)
+      .header("Authorization","Bearer "+token).contentType("application/json")
+      .content("{\"date\":\"2026-12-12\",\"title\":\"sent\",\"amount\":10000,\"methodId\":\"33\",\"type\":\"EXPENSE\"}"))
+      .andExpect(status.isCreated());
+   assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM household.HOUSEHOLD_TXN WHERE CASH_FLOW='INTERNAL' AND FROM_METHOD_ID=33 AND TO_METHOD_ID=34 AND AMOUNT=1234",Integer.class));
+   assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM household.HOUSEHOLD_TXN WHERE TXN_TYPE='EXPENSE' AND CASH_FLOW='OUT' AND AMOUNT=10000 AND CASH_DATE='2026-12-12' AND PAYMENT_METHOD_ID=33",Integer.class));
    var reviewPath="/api/household-app/imports/404/resolve";
    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(reviewPath)
       .header("Authorization","Bearer "+token).contentType("application/json").content("{\"methodId\":\"33\"}"))
