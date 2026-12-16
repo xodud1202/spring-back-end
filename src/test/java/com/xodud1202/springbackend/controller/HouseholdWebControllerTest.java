@@ -29,12 +29,13 @@ class HouseholdWebControllerTest {
           CREATE TABLE household.HOUSEHOLD_TXN (USER_ID BIGINT,TXN_ID BIGINT AUTO_INCREMENT PRIMARY KEY,TXN_DATE DATE,
             DESCRIPTION VARCHAR(200),AMOUNT BIGINT,TXN_TYPE VARCHAR(20),CATEGORY_CD VARCHAR(30),PAYMENT_METHOD_ID BIGINT,
             CASH_DATE DATE,CASH_FLOW VARCHAR(10),DELETED_AT TIMESTAMP,SOURCE_TYPE VARCHAR(10),BILL_MONTH CHAR(6),
-            BILL_SOURCE VARCHAR(10),BUSINESS_YN CHAR(1),MEMO VARCHAR(500),FROM_METHOD_ID BIGINT,FUNDING_CLEARED_YN CHAR(1) DEFAULT 'N')
+            BILL_SOURCE VARCHAR(10),BUSINESS_YN CHAR(1),MEMO VARCHAR(500),FROM_METHOD_ID BIGINT,FUNDING_CLEARED_YN CHAR(1) DEFAULT 'N',TO_METHOD_ID BIGINT)
           """);
         db.execute("""
           CREATE TABLE household.HOUSEHOLD_IMPORT (USER_ID BIGINT,IMPORT_ID BIGINT,EVENT_KEY VARCHAR(64),ISSUER_CD VARCHAR(30),
-          CARD_LAST4 CHAR(4),PARTY_LABEL VARCHAR(100),AMOUNT BIGINT,EVENT_TYPE VARCHAR(20),EVENT_AT_UTC TIMESTAMP,REVIEW_STATUS VARCHAR(10),TXN_ID BIGINT)
+          CARD_LAST4 CHAR(4),PARTY_LABEL VARCHAR(100),AMOUNT BIGINT,EVENT_TYPE VARCHAR(20),EVENT_AT_UTC TIMESTAMP,REVIEW_STATUS VARCHAR(10),TXN_ID BIGINT,SOURCE_APP VARCHAR(100),EVENT_DATE DATE,EVENT_DIRECTION VARCHAR(3),REVIEW_REASON VARCHAR(40))
           """);
+        db.execute("CREATE TABLE household.HOUSEHOLD_IMPORT_RULE(USER_ID BIGINT,PAYMENT_METHOD_ID BIGINT)");
         var raw="A".repeat(43);
         var hash=java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
             .digest(raw.getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
@@ -128,5 +129,28 @@ class HouseholdWebControllerTest {
           .contentType("application/json").content("{\"fundingMethodId\":\"12\",\"applyToExisting\":true}"))
           .andExpect(status().isOk()).andExpect(jsonPath("$.updatedCount").value(0));
         assertEquals("Y",db.queryForObject("SELECT FUNDING_CLEARED_YN FROM household.HOUSEHOLD_TXN WHERE TXN_ID=?",String.class,checkId));
+        db.update("INSERT INTO household.HOUSEHOLD_PAYMENT_METHOD(USER_ID,PAYMENT_METHOD_ID,METHOD_NAME,METHOD_TYPE,SETTLEMENT_TYPE) VALUES(1,14,'wallet','WALLET','IMMEDIATE')");
+        var transfer="{\"methodId\":12,\"toMethodId\":14,\"type\":\"TRANSFER\",\"date\":\""+date+"\",\"description\":\"cash movement\",\"amount\":3200}";
+        mvc.perform(post(path+"/entries").header("Authorization",bearer).contentType("application/json").content(transfer))
+          .andExpect(status().isCreated());
+        var transferId=db.queryForObject("SELECT TXN_ID FROM household.HOUSEHOLD_TXN WHERE DESCRIPTION='cash movement'",Long.class);
+        mvc.perform(get(path).queryParam("month",month).header("Authorization",bearer))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.entries[0].toMethodId").value(14))
+          .andExpect(jsonPath("$.entries[0].cashFlow").value("INTERNAL")).andExpect(jsonPath("$.pending").isArray());
+        mvc.perform(put(path+"/entries/"+transferId).header("Authorization",bearer).contentType("application/json").content(transfer.replace("3200","3300")))
+          .andExpect(status().isNoContent());
+        assertEquals(3300L,db.queryForObject("SELECT AMOUNT FROM household.HOUSEHOLD_TXN WHERE TXN_ID=?",Long.class,transferId));
+        mvc.perform(delete(path+"/entries/"+transferId).header("Authorization",bearer)).andExpect(status().isNoContent());
+        mvc.perform(put(path+"/methods/12").header("Authorization",bearer).contentType("application/json")
+          .content("{\"name\":\"main bank\",\"type\":\"BANK\",\"issuerCode\":\"KB_BANK\",\"last4\":\"007\"}")).andExpect(status().isNoContent());
+        assertEquals("007",db.queryForObject("SELECT CARD_LAST4 FROM household.HOUSEHOLD_PAYMENT_METHOD WHERE PAYMENT_METHOD_ID=12",String.class));
+        mvc.perform(post(path+"/methods").header("Authorization",bearer).contentType("application/json")
+          .content("{\"name\":\"card without cycle\",\"type\":\"CREDIT\",\"issuerCode\":\"KB_CARD\",\"last4\":\"9001\"}")).andExpect(status().isCreated());
+        var noCycle=db.queryForObject("SELECT PAYMENT_METHOD_ID FROM household.HOUSEHOLD_PAYMENT_METHOD WHERE METHOD_NAME='card without cycle'",Long.class);
+        mvc.perform(post(path+"/entries").header("Authorization",bearer).contentType("application/json")
+          .content(payload.replace("methodId\":11","methodId\":"+noCycle).replace("web change","no cycle purchase")))
+          .andExpect(status().isCreated());
+        assertEquals("NONE",db.queryForObject("SELECT CASH_FLOW FROM household.HOUSEHOLD_TXN WHERE DESCRIPTION='no cycle purchase'",String.class));
+
     }
 }
