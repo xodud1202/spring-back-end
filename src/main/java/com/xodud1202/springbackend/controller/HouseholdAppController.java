@@ -3,6 +3,7 @@ package com.xodud1202.springbackend.controller;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
 import com.google.api.client.googleapis.javanet.GoogleNetHttpTransport;
 import com.google.api.client.json.gson.GsonFactory;
+import com.xodud1202.springbackend.mapper.CommonMapper;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.security.*;
@@ -43,8 +44,9 @@ public class HouseholdAppController {
     public record ImportInput(String sourceApp, String eventKey, String issuerCode, String last4,
                               String title, Long amount, String type, String date, String eventAtUtc, String eventDirection, String reason) {}
     public record Resolve(String methodId, String reviewedType, String toMethodId, String fromMethodId, String title, String date, Long amount, String category, String existingEntryId, Boolean remember, Boolean bindHint, String memo, Boolean business, String billMonth, String cashDate) {}
-    public record Month(List<Entry> transactions, List<Method> methods, List<Import> pending) {}
+    public record Month(List<Entry> transactions, List<Method> methods, List<Import> pending, Map<String,String> categories) {}
     private final JdbcTemplate db;
+    private final CommonMapper commonMapper;
     private final GoogleIdTokenVerifier verifier;
     private final SecureRandom random = new SecureRandom();
     private static final ZoneId KOREA = ZoneId.of("Asia/Seoul");
@@ -64,8 +66,9 @@ public class HouseholdAppController {
     private static final Set<String> TYPES = Set.of("EXPENSE","REFUND","INCOME");
     private static final Set<String> METHODS = Set.of("BANK","WALLET","CASH","CREDIT","CHECK","HIPASS");
     private static final String TOKEN_PATTERN = "[A-Za-z0-9_-]{43}";
-    public HouseholdAppController(JdbcTemplate db, @Value("${household.app.google-audiences:}") String audiences) throws Exception {
+    public HouseholdAppController(JdbcTemplate db, CommonMapper commonMapper, @Value("${household.app.google-audiences:}") String audiences) throws Exception {
         this.db = db;
+        this.commonMapper = commonMapper;
         var ids = Arrays.stream(audiences.split(",")).map(String::strip).filter(s -> !s.isBlank()).toList();
         this.verifier = ids.isEmpty() ? null : new GoogleIdTokenVerifier.Builder(
             GoogleNetHttpTransport.newTrustedTransport(), GsonFactory.getDefaultInstance()).setAudience(ids).build();
@@ -140,7 +143,9 @@ public class HouseholdAppController {
               AND ((T.TXN_DATE>=? AND T.TXN_DATE<?) OR (T.CASH_DATE>=? AND T.CASH_DATE<?))
             ORDER BY T.TXN_DATE DESC,T.TXN_ID DESC
             """,this::readEntry,owner,start,end,start,end);
-        return new Month(entries, methods(owner),pending(owner));
+        Map<String,String> categories = new LinkedHashMap<>();
+        commonMapper.getCommonCodeList("CARD_EXP_CAT").forEach(c -> categories.put(c.getCd(),c.getCdNm()));
+        return new Month(entries, methods(owner), pending(owner), categories);
     }
 
     public record EntryInput(String date,String title,Long amount,String methodId,String type,
