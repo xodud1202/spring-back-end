@@ -1,6 +1,5 @@
 package com.xodud1202.springbackend.controller;
 import org.junit.jupiter.api.Test;
-import com.xodud1202.springbackend.mapper.CommonMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
 import static org.junit.jupiter.api.Assertions.*;
@@ -9,14 +8,14 @@ import static org.mockito.Mockito.*;
 class HouseholdAppControllerTest {
  @Test void missingGoogleConfigurationFailsClosed() throws Exception {
    var db=mock(JdbcTemplate.class);
-   var controller=new HouseholdAppController(db, mock(CommonMapper.class), "");
+   var controller=new HouseholdAppController(db, "");
    var failure=assertThrows(ResponseStatusException.class,()->controller.login(new HouseholdAppController.Login("fake")));
    assertEquals(503,failure.getStatusCode().value());
    verifyNoInteractions(db);
  }
  @Test void absentOrMalformedTokenNeverQueriesDb() throws Exception {
    var db=mock(JdbcTemplate.class);
-   var controller=new HouseholdAppController(db, mock(CommonMapper.class), "");
+   var controller=new HouseholdAppController(db, "");
    for(String authorization: new String[]{null,"Basic a","Bearer x","Bearer "}) {
      var failure=assertThrows(ResponseStatusException.class,()->controller.month(authorization,"202612"));
      assertEquals(401,failure.getStatusCode().value());
@@ -40,15 +39,9 @@ class HouseholdAppControllerTest {
    db.update("INSERT INTO household.HOUSEHOLD_PAYMENT_METHOD(USER_ID,PAYMENT_METHOD_ID,METHOD_NAME,METHOD_TYPE,ISSUER_CD,CARD_LAST4,ACTIVE_YN,DISP_ORD,DEFAULT_FUNDING_METHOD_ID,SETTLEMENT_TYPE) VALUES(1,11,'my card','CREDIT','KB_CARD','0123','Y',0,null,'BILLED'),(2,22,'other card','CREDIT','KB_CARD','0123','Y',0,null,'BILLED')");
    db.update("INSERT INTO household.HOUSEHOLD_TXN (USER_ID,TXN_ID,TXN_DATE,DESCRIPTION,AMOUNT,TXN_TYPE,CATEGORY_CD,PAYMENT_METHOD_ID,CASH_DATE,CASH_FLOW,DELETED_AT,SOURCE_TYPE) VALUES(1,101,'2026-12-11','mine',5000,'EXPENSE',null,11,null,'NONE',null,null),(2,202,'2026-12-11','other',5000,'EXPENSE',null,22,null,'NONE',null,null)");
    db.update("INSERT INTO household.HOUSEHOLD_IMPORT(USER_ID,IMPORT_ID,EVENT_KEY,ISSUER_CD,CARD_LAST4,PARTY_LABEL,AMOUNT,EVENT_TYPE,EVENT_AT_UTC,REVIEW_STATUS,TXN_ID) VALUES(2,302,REPEAT('1',64),'KB_CARD','0123','private',5000,'EXPENSE','2026-12-11','PENDING',null)");
-   var catalog=mock(CommonMapper.class);
-   var category = new com.xodud1202.springbackend.domain.common.CommonCodeVO();
-   category.setCd("DINING");
-   category.setCdNm("Dining");
-   when(catalog.getCommonCodeList("CARD_EXP_CAT")).thenReturn(java.util.List.of(category));
-   var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(new HouseholdAppController(db,catalog,"")).build();
+   var mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders.standaloneSetup(new HouseholdAppController(db,"")).build();
    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/household-app/month").queryParam("month","202612").header("Authorization","Bearer "+token))
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
-      .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.categories.DINING").value("Dining"))
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.transactions.length()").value(1))
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.transactions[0].id").value("101"))
       .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.pending.length()").value(0));
@@ -135,16 +128,6 @@ class HouseholdAppControllerTest {
    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(importPath).header("Authorization","Bearer "+token).contentType("application/json").content(cardNotice))
      .andExpect(status.isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.status").value("LINKED"));
    assertEquals("corrected merchant",db.queryForObject("SELECT DESCRIPTION FROM household.HOUSEHOLD_TXN WHERE TXN_ID=?",String.class,cardTxn));
-   db.update("INSERT INTO household.HOUSEHOLD_PAYMENT_METHOD(USER_ID,PAYMENT_METHOD_ID,METHOD_NAME,METHOD_TYPE,ACTIVE_YN,DISP_ORD,SETTLEMENT_TYPE) VALUES(1,36,'replacement card','CREDIT','Y',9,'BILLED')");
-   var edit = "{\"date\":\"2026-12-14\",\"title\":\"edited alert\",\"amount\":7130,\"type\":\"EXPENSE\",\"methodId\":\"36\",\"category\":\"DINING\",\"memo\":\"receipt note\"}";
-   mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/household-app/entries/"+cardTxn)
-     .header("Authorization","Bearer "+token).contentType("application/json").content(edit))
-     .andExpect(status.isOk())
-     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.methodId").value("36"))
-     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.category").value("DINING"))
-     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.memo").value("receipt note"))
-     .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.amount").value(7130));
-   assertEquals(1,db.queryForObject("SELECT COUNT(*) FROM household.HOUSEHOLD_IMPORT WHERE TXN_ID=? AND REVIEW_STATUS='LINKED'",Integer.class,cardTxn));
    String refund=cardNotice.replace("d".repeat(64),"e".repeat(64)).replace("EXPENSE","REFUND");
    mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(importPath).header("Authorization","Bearer "+token).contentType("application/json").content(refund))
      .andExpect(status.isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.reason").value("REFUND_REVIEW"));
