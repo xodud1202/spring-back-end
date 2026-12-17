@@ -53,7 +53,7 @@ class HouseholdWebControllerTest {
           VALUES (2,202,?,?,'stranger',9999,'EXPENSE',22,'OUT','MANUAL',NULL,NULL),
                  (1,201,?,?,'old imported',3210,'EXPENSE',11,'OUT','MOBILE',NULL,NULL)
           """,date,date,date,date);
-        var auth=new HouseholdAppController(db,"");
+        var auth=new HouseholdAppController(db,mock(CommonMapper.class),"");
         var web=new HouseholdWebController(auth,db,mock(CommonMapper.class));
         var mvc=MockMvcBuilders.standaloneSetup(auth,web).setControllerAdvice(new HouseholdStatusAdvice(), new com.xodud1202.springbackend.common.exception.GlobalRestExceptionHandler()).build();
         var path="/api/household-app/web";
