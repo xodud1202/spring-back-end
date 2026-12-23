@@ -29,3 +29,7 @@
 
 - 기존 설치에 [회차·다시 읽기 컬럼 추가 SQL](work-reading-record-v3-migration.sql)을 배포 전에 한 번 적용합니다. 새 설치는 상단의 최신 DDL만 사용합니다.
 - 새 기록의 `readingRound` 기본값은 1, `reread` 기본값은 false입니다. 수정에서 생략된 신규 필드는 기존 값을 유지합니다. 목록 `reread=true`는 다시 읽을 책만, `reread=false`는 미표시 기록만 반환합니다.
+
+### 공개 앱 목록
+
+- BO 앱 관리와 공개 조회 API, 운영 수동 생성 DDL: [공개 앱 목록](app-catalog-api.md)
