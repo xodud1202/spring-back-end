@@ -43,9 +43,6 @@ public class AppCatalogService {
             if (existing == null) {
                 throw new NoSuchElementException("등록된 앱을 찾을 수 없습니다.");
             }
-            if (!existing.getAppCode().equals(item.getAppCode())) {
-                throw new IllegalArgumentException("앱 코드는 등록 후 변경할 수 없습니다.");
-            }
             mapper.update(item);
         }
         return mapper.find(item.getAppId());
@@ -55,11 +52,6 @@ public class AppCatalogService {
         if (item == null || (item.getAppId() != null && item.getAppId() <= 0)) {
             throw new IllegalArgumentException("앱 정보를 확인해 주세요.");
         }
-        String code = text(item.getAppCode());
-        if (code.length() > 50 || !code.matches("[a-z0-9]+(?:-[a-z0-9]+)*")) {
-            throw new IllegalArgumentException("앱 코드는 영문 소문자, 숫자, 하이픈으로 50자 이내 입력해 주세요.");
-        }
-        item.setAppCode(code);
         String name = text(item.getAppName());
         String description = text(item.getDescription());
         if (name.isEmpty() || name.length() > 100) {

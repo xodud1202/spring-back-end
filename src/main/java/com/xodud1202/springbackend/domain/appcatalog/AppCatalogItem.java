@@ -6,7 +6,6 @@ import lombok.Data;
 @Data
 public class AppCatalogItem {
     private Long appId;
-    private String appCode;
     private String appName;
     private String description;
     private String iconDataUrl;

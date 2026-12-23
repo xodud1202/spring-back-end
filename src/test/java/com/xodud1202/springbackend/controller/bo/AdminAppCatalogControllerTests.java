@@ -15,13 +15,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.context.annotation.Import;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.NoSuchElementException;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -77,18 +77,20 @@ class AdminAppCatalogControllerTests {
     @Test void authenticatedAdminCanReadAndSave() throws Exception {
         AppCatalogItem item = new AppCatalogItem();
         item.setAppId(1L);
-        item.setAppCode("test");
+        item.setAppName("test");
         item.setDisplayYn("N");
         item.setReleaseYn("N");
         when(service.list(false)).thenReturn(List.of(item));
         when(service.save(any())).thenReturn(item);
         mvc.perform(get("/api/admin/app/list").header("Authorization", "Bearer " + accessToken))
-            .andExpect(status().isOk()).andExpect(jsonPath("$[0].appCode").value("test"));
+            .andExpect(status().isOk()).andExpect(jsonPath("$[0].appName").value("test"))
+            .andExpect(jsonPath("$[0].appCode").doesNotExist());
         mvc.perform(post("/api/admin/app/save").header("Authorization", "Bearer " + accessToken)
-                .contentType("application/json").content("{\"appCode\":\"test\"}"))
+                .contentType("application/json").content("{\"appName\":\"test\"}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.appId").value(1))
             .andExpect(jsonPath("$.displayYn").value("N"))
-            .andExpect(jsonPath("$.releaseYn").value("N"));
+            .andExpect(jsonPath("$.releaseYn").value("N"))
+            .andExpect(jsonPath("$.appCode").doesNotExist());
         verify(service).list(false);
         verify(service).save(any());
     }
@@ -105,15 +107,15 @@ class AdminAppCatalogControllerTests {
         verifyNoInteractions(service);
     }
 
-    @Test void saveReturnsFriendlyValidationAndConflictResponses() throws Exception {
+    @Test void saveReturnsFriendlyValidationAndNotFoundResponses() throws Exception {
         when(service.save(any())).thenThrow(new IllegalArgumentException("invalid"))
-            .thenThrow(new DuplicateKeyException("internal DB detail"));
+            .thenThrow(new NoSuchElementException("not found"));
         mvc.perform(post("/api/admin/app/save").header("Authorization", "Bearer " + accessToken)
                 .contentType("application/json").content("{}"))
             .andExpect(status().isBadRequest()).andExpect(jsonPath("$.message").value("invalid"));
         mvc.perform(post("/api/admin/app/save").header("Authorization", "Bearer " + accessToken)
                 .contentType("application/json").content("{}"))
-            .andExpect(status().isConflict()).andExpect(jsonPath("$.message").exists())
+            .andExpect(status().isNotFound()).andExpect(jsonPath("$.message").exists())
             .andExpect(jsonPath("$.error").doesNotExist());
     }
 }

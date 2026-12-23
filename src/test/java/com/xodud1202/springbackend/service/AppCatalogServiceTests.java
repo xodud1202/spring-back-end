@@ -8,7 +8,6 @@ import org.junit.jupiter.api.*;
 import org.mybatis.spring.SqlSessionFactoryBean;
 import org.mybatis.spring.SqlSessionTemplate;
 import org.springframework.context.annotation.*;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -67,7 +66,7 @@ class AppCatalogServiceTests {
         jdbc.execute("CREATE SCHEMA eshop");
         jdbc.execute("""
             CREATE TABLE eshop.APP_CATALOG (
-                APP_ID BIGINT AUTO_INCREMENT PRIMARY KEY, APP_CODE VARCHAR(50) NOT NULL UNIQUE,
+                APP_ID BIGINT AUTO_INCREMENT PRIMARY KEY,
                 APP_NAME VARCHAR(100) NOT NULL, DESCRIPTION VARCHAR(500) NOT NULL,
                 ICON_DATA_URL CLOB, PRIVACY_URL VARCHAR(1024) NOT NULL, TERMS_URL VARCHAR(1024) NOT NULL,
                 STORE_URL VARCHAR(1024), DISPLAY_YN CHAR(1) NOT NULL, RELEASE_YN CHAR(1) DEFAULT 'N' NOT NULL, SORT_ORDER INT NOT NULL,
@@ -82,13 +81,12 @@ class AppCatalogServiceTests {
         context.close();
     }
 
-    static AppCatalogItem item(String code, String visible, int sort) {
+    static AppCatalogItem item(String name, String visible, int sort) {
         AppCatalogItem item = new AppCatalogItem();
-        item.setAppCode(code);
-        item.setAppName("테스트 앱");
+        item.setAppName(name);
         item.setDescription("앱 소개");
-        item.setPrivacyUrl("https://front.example/" + code + "/privacy");
-        item.setTermsUrl("https://front.example/" + code + "/terms");
+        item.setPrivacyUrl("https://front.example/" + name + "/privacy");
+        item.setTermsUrl("https://front.example/" + name + "/terms");
         item.setDisplayYn(visible);
         item.setReleaseYn("N");
         item.setSortOrder(sort);
@@ -111,7 +109,7 @@ class AppCatalogServiceTests {
         AppCatalogItem second = service.save(item("second", "Y", 10));
         assertThat(service.list(true)).extracting(AppCatalogItem::getAppId)
             .containsExactly(first.getAppId(), second.getAppId(), later.getAppId());
-        assertThat(service.list(false)).extracting(AppCatalogItem::getAppCode)
+        assertThat(service.list(false)).extracting(AppCatalogItem::getAppName)
             .containsExactly("private-app", "first", "second", "later");
     }
 
@@ -140,13 +138,14 @@ class AppCatalogServiceTests {
         assertThat(service.list(false)).containsExactly(updated);
     }
 
-    @Test void rejectsDuplicateCodeAndChangingExistingCode() {
-        AppCatalogItem saved = service.save(item("unique", "Y", 10));
-        assertThatThrownBy(() -> service.save(item("unique", "N", 20)))
-            .isInstanceOf(DuplicateKeyException.class);
-        saved.setAppCode("renamed");
-        assertThatThrownBy(() -> service.save(saved)).isInstanceOf(IllegalArgumentException.class);
-        assertThat(service.list(false)).extracting(AppCatalogItem::getAppCode).containsExactly("unique");
+    @Test void usesGeneratedIdAsSoleIdentityAllowsDuplicateNamesAndRejectsUnknownId() {
+        AppCatalogItem first = service.save(item("same", "Y", 10));
+        AppCatalogItem second = service.save(item("same", "N", 20));
+        assertThat(first.getAppId()).isPositive();
+        assertThat(second.getAppId()).isPositive().isNotEqualTo(first.getAppId());
+        second.setAppName("renamed");
+        service.save(second);
+        assertThat(service.list(false)).extracting(AppCatalogItem::getAppName).containsExactly("same", "renamed");
         AppCatalogItem absent = item("absent", "N", 0);
         absent.setAppId(98765L);
         assertThatThrownBy(() -> service.save(absent)).isInstanceOf(NoSuchElementException.class);
@@ -192,7 +191,7 @@ class AppCatalogServiceTests {
         invalid.setSortOrder(-1);
         assertThatThrownBy(() -> service.save(invalid)).isInstanceOf(IllegalArgumentException.class);
         invalid.setSortOrder(0);
-        invalid.setAppCode("../bad");
+        invalid.setAppName("");
         assertThatThrownBy(() -> service.save(invalid)).isInstanceOf(IllegalArgumentException.class);
         assertThat(service.list(false)).isEmpty();
     }
