@@ -1,7 +1,9 @@
 package com.xodud1202.springbackend.service;
 
 import com.xodud1202.springbackend.domain.appcatalog.AppCatalogItem;
+import com.xodud1202.springbackend.domain.appcatalog.AppCatalogTestItem;
 import com.xodud1202.springbackend.mapper.AppCatalogMapper;
+import com.xodud1202.springbackend.mapper.AppPolicyMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +19,8 @@ import java.util.Base64;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /** 앱 정보 등록·수정과 공개 카탈로그 조회입니다. */
 @Service
@@ -27,10 +31,44 @@ public class AppCatalogService {
     private static final int MAX_ICON_EDGE = 512;
     private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
 
+    private static final String PUBLIC_POLICY_ROOT = "https://front.xodud1202.kro.kr/";
     private final AppCatalogMapper mapper;
+    private final AppPolicyMapper policyMapper;
 
     public List<AppCatalogItem> list(boolean visibleOnly) {
-        return mapper.list(visibleOnly);
+        List<AppCatalogItem> items = mapper.list(visibleOnly);
+        // 관리 화면은 원래 입력한 URL을 그대로 조회하며, 공개 목록만 자동 URL을 계산합니다.
+        if (visibleOnly && items.stream().anyMatch(item ->
+            text(item.getPrivacyUrl()).isEmpty() || text(item.getTermsUrl()).isEmpty())) {
+            Set<String> registered = policyMapper.listPublicKeys().stream()
+                .map(document -> document.getAppId() + ":" + document.getDocumentType())
+                .collect(Collectors.toSet());
+            for (AppCatalogItem item : items) {
+                if (text(item.getPrivacyUrl()).isEmpty() && registered.contains(item.getAppId() + ":PRIVACY")) {
+                    item.setPrivacyUrl(PUBLIC_POLICY_ROOT + "privacy/" + item.getAppId());
+                }
+                if (text(item.getTermsUrl()).isEmpty() && registered.contains(item.getAppId() + ":TERMS")) {
+                    item.setTermsUrl(PUBLIC_POLICY_ROOT + "terms/" + item.getAppId());
+                }
+            }
+        }
+        // 일반 앱 서비스 안내 응답에는 테스트 주소를 포함하지 않습니다.
+        if (visibleOnly) {
+            items.forEach(item -> {
+                item.setAndroidTestUrl(null);
+                item.setWebTestUrl(null);
+            });
+        }
+        return items;
+    }
+
+    public List<AppCatalogTestItem> listTestApps() {
+        return mapper.listTestApps().stream()
+            .map(item -> new AppCatalogTestItem(item.getAppId(), item.getAppName(), item.getDescription(),
+                item.getIconDataUrl(), safeTestUrl(item.getAndroidTestUrl()), safeTestUrl(item.getWebTestUrl()),
+                item.getSortOrder()))
+            .filter(item -> item.androidTestUrl() != null || item.webTestUrl() != null)
+            .toList();
     }
 
     @Transactional
@@ -71,11 +109,11 @@ public class AppCatalogService {
         if (item.getSortOrder() == null || item.getSortOrder() < 0 || item.getSortOrder() > 999999) {
             throw new IllegalArgumentException("정렬 순서는 0~999999 사이로 지정해 주세요.");
         }
-        boolean visible = "Y".equals(item.getDisplayYn());
-        item.setPrivacyUrl(validateUrl(item.getPrivacyUrl(), visible, "개인정보처리방침", true));
-        item.setTermsUrl(validateUrl(item.getTermsUrl(), visible, "이용약관", true));
-        String storeUrl = validateUrl(item.getStoreUrl(), false, "스토어", false);
-        item.setStoreUrl(storeUrl.isEmpty() ? null : storeUrl);
+        item.setPrivacyUrl(validateUrl(item.getPrivacyUrl(), "개인정보처리방침", true));
+        item.setTermsUrl(validateUrl(item.getTermsUrl(), "이용약관", true));
+        item.setStoreUrl(validateUrl(item.getStoreUrl(), "스토어", false));
+        item.setAndroidTestUrl(validateTestUrl(item.getAndroidTestUrl(), "Android 테스트"));
+        item.setWebTestUrl(validateTestUrl(item.getWebTestUrl(), "웹 테스트"));
         item.setIconDataUrl(validateIcon(item.getIconDataUrl()));
     }
 
@@ -83,13 +121,37 @@ public class AppCatalogService {
         return value == null ? "" : value.strip();
     }
 
-    private static String validateUrl(String value, boolean required, String label, boolean allowLegacyFront) {
+    private static String validateTestUrl(String value, String label) {
         String url = text(value);
-        if (url.isEmpty() && !required) {
-            return "";
+        if (url.isEmpty()) return null;
+        try {
+            if (url.length() > 1024) throw new IllegalArgumentException();
+            URI uri = URI.create(url);
+            if ((!"https".equalsIgnoreCase(uri.getScheme()) && !"http".equalsIgnoreCase(uri.getScheme()))
+                || uri.getHost() == null || uri.getRawUserInfo() != null) {
+                throw new IllegalArgumentException();
+            }
+            return url;
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException(label + " 주소는 HTTP 또는 HTTPS URL(1024자 이내)을 입력해 주세요.");
+        }
+    }
+
+    private static String safeTestUrl(String value) {
+        try {
+            return validateTestUrl(value, "테스트");
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
+    private static String validateUrl(String value, String label, boolean allowLegacyFront) {
+        String url = text(value);
+        if (url.isEmpty()) {
+            return null;
         }
         try {
-            if (url.isEmpty() || url.length() > 1024) {
+            if (url.length() > 1024) {
                 throw new IllegalArgumentException();
             }
             URI uri = URI.create(url);

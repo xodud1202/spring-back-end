@@ -33,3 +33,5 @@
 ### 공개 앱 목록
 
 - BO 앱 관리와 공개 조회 API, 운영 수동 생성 DDL: [공개 앱 목록](app-catalog-api.md)
+
+- 앱별 개인정보처리방침 및 이용약관: [앱 약관 API](app-policy-api.md)

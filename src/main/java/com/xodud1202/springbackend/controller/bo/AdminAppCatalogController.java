@@ -1,9 +1,11 @@
 package com.xodud1202.springbackend.controller.bo;
 
 import com.xodud1202.springbackend.domain.appcatalog.AppCatalogItem;
+import com.xodud1202.springbackend.domain.appcatalog.AppPolicyDocument;
 import com.xodud1202.springbackend.entity.UserBaseEntity;
 import com.xodud1202.springbackend.security.JwtTokenProvider;
 import com.xodud1202.springbackend.service.AppCatalogService;
+import com.xodud1202.springbackend.service.AppPolicyService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -20,6 +22,7 @@ import java.util.NoSuchElementException;
 @RequestMapping("/api/admin/app")
 public class AdminAppCatalogController {
     private final AppCatalogService service;
+    private final AppPolicyService policyService;
     private final JwtTokenProvider tokenProvider;
 
     @GetMapping("/list")
@@ -39,6 +42,34 @@ public class AdminAppCatalogController {
         }
         try {
             return ResponseEntity.ok(service.save(item));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (NoSuchElementException e) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/policy/list")
+    public ResponseEntity<?> listPolicies(@RequestParam(required = false) Long appId, Authentication authentication,
+                                          @RequestHeader(value = "Authorization", required = false) String authorization) {
+        if (!isBoAccess(authentication, authorization)) {
+            return forbidden();
+        }
+        try {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(policyService.list(appId));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/policy/save")
+    public ResponseEntity<?> savePolicy(@RequestBody AppPolicyDocument document, Authentication authentication,
+                                         @RequestHeader(value = "Authorization", required = false) String authorization) {
+        if (!isBoAccess(authentication, authorization)) {
+            return forbidden();
+        }
+        try {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(policyService.save(document));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
         } catch (NoSuchElementException e) {

@@ -12,6 +12,8 @@ public class AppCatalogItem {
     private String privacyUrl;
     private String termsUrl;
     private String storeUrl;
+    private String androidTestUrl;
+    private String webTestUrl;
     private String displayYn;
     private String releaseYn;
     private Integer sortOrder;
